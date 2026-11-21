@@ -185,7 +185,7 @@ button.big {
   filter: sepia(100%) invert(1) saturate(2000%) grayscale(100%);
 }
 
-h3,h4,button.glyco,a.glyco,div.glyco.spacer {
+h3,h4,button.glyco,a.glyco,label.glyco,div.glyco.spacer {
   display: inline-block;
   white-space: nowrap;
   position: relative;
@@ -207,7 +207,7 @@ a.glyco {
   font-size: calc( 1em - 0.125rem );
 }
 
-h3:before,h3:after,h4:before,h4:after,button.glyco:before,button.glyco:after,a.glyco:before,a.glyco:after,div.glyco.spacer:before,div.glyco.spacer:after {
+h3:before,h3:after,h4:before,h4:after,button.glyco:before,button.glyco:after,a.glyco:before,a.glyco:after,label.glyco:before,label.glyco:after,div.glyco.spacer:before,div.glyco.spacer:after {
   display: block;
   position: absolute;
   width: 1em;
@@ -224,7 +224,7 @@ h3:before,h3:after,h4:before,h4:after,button.glyco:before,button.glyco:after,a.g
   background: var(--main-color);
 }
 
-h3:after,h4:after,button.glyco:after,a.glyco:after,div.glyco.spacer:after {
+h3:after,h4:after,button.glyco:after,a.glyco:after,label.glyco:after,div.glyco.spacer:after {
   left: calc(100% - 0.5em);
   border-width: 1px 1px 1px 0px;
   border-bottom-left-radius: 0;
@@ -247,17 +247,17 @@ h3,h4,h3:before,h3:after,h4:before,h4:after {
   }
 }
 
-button.glyco, button.glyco:after, a.glyco, a.glyco:after, .div.glyco.spacer:after {
+button.glyco, button.glyco:after, a.glyco, a.glyco:after, label.glyco, label.glyco:after, .div.glyco.spacer:after {
   --drop-shadow-size: 3px;
   --drop-shadow-alpha: var(--controls-shadow-alpha);
   background: var(--darker-medium-main-color);
 }
 
-button.glyco,a.glyco {
+button.glyco,a.glyco,label.glyco {
   box-shadow: calc( -0.6em + var(--drop-shadow-size)) calc( var(--drop-shadow-size) + 1px ) var(--drop-shadow-size) var(--drop-shadow-color) ;
 }
 
-button.glyco:after, a.glyco:after {
+button.glyco:after, a.glyco:after, label.glyco:after {
   box-shadow: calc( 1px + var(--drop-shadow-size)) calc( var(--drop-shadow-size) + 1px ) var(--drop-shadow-size) var(--drop-shadow-color) ;
 }
 
@@ -271,12 +271,12 @@ button.glyco {
             user-select: none; /* Non-prefixed version, currently */ 
 }
 
-a.glyco:before, a.glyco:after, button.glyco:before, button.glyco:after {
+a.glyco:before, a.glyco:after, button.glyco:before, button.glyco:after, label.glyco:before, label.glyco:after {
   z-index: -1;
   background: var(--darker-medium-main-color);
 }
 
-button.glyco:hover, button.glyco:hover:before, button.glyco:hover:after, a.glyco:hover, a.glyco:hover:before, a.glyco:hover:after {
+button.glyco:hover, button.glyco:hover:before, button.glyco:hover:after, a.glyco:hover, a.glyco:hover:before, a.glyco:hover:after, label.glyco:hover, label.glyco:hover:before, label.glyco:hover:after {
   background: var(--darker-main-color);
   color: var(--foreground-color);
   cursor: pointer;
@@ -306,28 +306,89 @@ button[disabled].glyco, button[disabled].glyco:before, button[disabled].glyco:af
   background: var(--disabled-main-color);
 }
 
+/* label.glyco: a glyco-styled wrapper for a form control that can't carry
+   the ::before/::after end caps itself, i.e. a <select> -
+   <label class="glyco"><select>...</select></label>. The label draws the
+   chip (same rules as button.glyco above); the select inside is made
+   transparent and borderless, inherits the chip's colour and font, and gets
+   a small caret drawn in that colour. The opened option list is still the
+   browser's own, so its options get the page's text/surface colours rather
+   than the chip's. */
+/* The chip's padding lives on the select, not the label, so the whole chip
+   opens the menu (only the select's own box does; the label around it
+   doesn't). line-height/height/box-sizing are explicit because Safari gives
+   a select its own metrics even with appearance: none, which otherwise
+   sits the text off-centre and makes the chip taller than a button.glyco. */
+label.glyco {
+  font-size: var(--font-sm, 0.6875rem);
+  padding: 0;
+}
+label.glyco > select {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  height: auto;
+  margin: 0;
+  padding: 3px 1.1em 3px 0.2em;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  font: inherit;
+  line-height: normal;
+  cursor: pointer;
+  background-color: transparent;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 0.55em) 55%, calc(100% - 0.25em) 55%;
+  background-size: 0.3em 0.3em;
+  background-repeat: no-repeat;
+}
+label.glyco > select:focus-visible {
+  outline: 1px dotted currentColor;
+  outline-offset: 1px;
+}
+label.glyco > select option {
+  color: var(--text-color, #222);
+  background: var(--surface-color, #fff);
+}
+label.glyco:has(> select:disabled), label.glyco:has(> select:disabled):before, label.glyco:has(> select:disabled):after {
+  background: var(--disabled-main-color);
+}
+label.glyco:has(> select:disabled) > select {
+  cursor: default;
+}
+/* iOS Safari zooms the page when a control with text under 16px gets
+   focus; the chip is 0.6875rem (11px). Touch Safari only (it alone has
+   -webkit-touch-callout), so desktop keeps the small chip. */
+@supports (-webkit-touch-callout: none) {
+  label.glyco > select {
+    font-size: max(16px, 1em);
+  }
+}
+
 /* Adjacent glyco elements join into one pill: the later one drops its
    start-side margin, and the end caps that meet are squared off. The margin
    is logical (inline-start), so it is the right one in RTL too. */
-:is(a.glyco, button.glyco, div.glyco) + :is(a.glyco, button.glyco, div.glyco) {
+:is(a.glyco, button.glyco, label.glyco, div.glyco) + :is(a.glyco, button.glyco, label.glyco, div.glyco) {
   margin-inline-start: 0px;
 }
-:is(a.glyco, button.glyco, div.glyco):has( + :is(a.glyco, button.glyco, div.glyco)):after,
-:is(a.glyco, button.glyco, div.glyco) + :is(a.glyco, button.glyco, div.glyco):before {
+:is(a.glyco, button.glyco, label.glyco, div.glyco):has( + :is(a.glyco, button.glyco, label.glyco, div.glyco)):after,
+:is(a.glyco, button.glyco, label.glyco, div.glyco) + :is(a.glyco, button.glyco, label.glyco, div.glyco):before {
   border-radius: 0px;
 }
 /* In RTL the caps that meet are the other way round (:before is still the
    physical left cap, :after the right one): put back the rounding the rule
    above removed, then square the caps that do meet. Browsers without
    :dir() just keep the LTR corners. */
-:is(a.glyco, button.glyco, div.glyco):dir(rtl):has( + :is(a.glyco, button.glyco, div.glyco)):after {
+:is(a.glyco, button.glyco, label.glyco, div.glyco):dir(rtl):has( + :is(a.glyco, button.glyco, label.glyco, div.glyco)):after {
   border-radius: 0 var(--glyco-button-radius,5px) var(--glyco-button-radius,5px) 0;
 }
-:is(a.glyco, button.glyco, div.glyco) + :is(a.glyco, button.glyco, div.glyco):dir(rtl):before {
+:is(a.glyco, button.glyco, label.glyco, div.glyco) + :is(a.glyco, button.glyco, label.glyco, div.glyco):dir(rtl):before {
   border-radius: var(--glyco-button-radius,5px) 0 0 var(--glyco-button-radius,5px);
 }
-:is(a.glyco, button.glyco, div.glyco):dir(rtl):has( + :is(a.glyco, button.glyco, div.glyco)):before,
-:is(a.glyco, button.glyco, div.glyco) + :is(a.glyco, button.glyco, div.glyco):dir(rtl):after {
+:is(a.glyco, button.glyco, label.glyco, div.glyco):dir(rtl):has( + :is(a.glyco, button.glyco, label.glyco, div.glyco)):before,
+:is(a.glyco, button.glyco, label.glyco, div.glyco) + :is(a.glyco, button.glyco, label.glyco, div.glyco):dir(rtl):after {
   border-radius: 0px;
 }
 

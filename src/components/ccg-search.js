@@ -318,7 +318,9 @@ span.alias {
 }
 </style>
 <form part="form" novalidate>
-  <header>
+  <!-- part="header": the input's bordered box, so a host page can restyle
+       it (e.g. drop the border inside a ccg-inline-control-group). -->
+  <header part="header">
     <input id="search" type="search" placeholder="Gene or UniProt"
            autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" required/>
     <button type="reset"></button>
