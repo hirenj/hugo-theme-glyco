@@ -344,10 +344,15 @@ label.glyco > select {
   background-size: 0.3em 0.3em;
   background-repeat: no-repeat;
 }
-label.glyco > select:focus-visible {
-  outline: 1px dotted currentColor;
-  outline-offset: 1px;
+
+label.glyco:has(select:focus-visible) {
+  --main-border-color: oklch(from var(--base-color-darker) calc(l + 0.04) c h);
 }
+
+label.glyco > select:focus-visible {
+  outline: none;
+}
+
 label.glyco > select option {
   color: var(--text-color, #222);
   background: var(--surface-color, #fff);
