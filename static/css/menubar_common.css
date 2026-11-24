@@ -403,6 +403,9 @@ section.menu > ul > li:not([class*="menuitem"]).mobiletoggle {
     box-shadow: var(--menu-shadow-definition) var(--menu-box-shadow-color);
   }
 
+  section.menu > input[type="checkbox"]:checked ~ ul {
+    border-bottom: var(--menu-border-width) solid var(--menu-outline);
+  }
 
   section.menu ul li {
     transition: height 0.5s, opacity 0.25s, max-height 0.5s;

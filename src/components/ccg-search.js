@@ -16,6 +16,7 @@ tmpl.innerHTML = `<style>
    it here so this element renders consistently regardless of where it's used. */
 :host {
     text-transform: none;
+    color: var(--text-color);
 }
 
 :host form {
@@ -122,6 +123,11 @@ header {
     overflow: hidden;
     z-index: 2;
 }
+
+header:has(input:focus-visible) {
+    border-color: var(--focus-element-border);
+}
+
 input[type=search] {
     width: 100%;
     height: calc(100% - 1px);
@@ -130,6 +136,7 @@ input[type=search] {
     left: 0;
     padding: 0px;
     padding-left: 0.5em;
+    outline: none;
 }
 
 input[type=search]::-webkit-search-cancel-button{
@@ -204,6 +211,7 @@ input[type=radio] {
     border-radius: 0 0 5px 5px;
     box-shadow: 0 2px 6px rgba(0,0,0,.3);
     z-index: 5;
+    color: var(--text-color);
 }
 
 /* No results rendered yet (or the search is empty) — the list still exists

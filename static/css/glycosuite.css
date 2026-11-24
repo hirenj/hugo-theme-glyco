@@ -117,7 +117,7 @@
     --error-color: oklch(from var(--base-color) calc( l + 0.1 ) c calc( h + 120 ) );
 
 
-    --l-threshold: 0.7;    
+    --l-threshold: 0.7;
     --l: clamp(0, (var(--l-threshold) / l - 1) * infinity, 1);
     --base-foreground: oklch(from var(--base-color) var(--l) 0 h);
 
@@ -127,6 +127,8 @@
     --l-border-threshold: 0.8;
 
     --card-border: oklch(from var(--base-color) clamp(0, l, var(--l-border-threshold)) 0% h / 0.5 );
+
+    --focus-element-border: oklch(from var(--base-color-darker) calc(l + 0.04) c h)
 
   }
   /* https://stackoverflow.com/questions/52015737/css-scoped-custom-property-ignored-when-used-to-calculate-variable-in-outer-scop */
@@ -346,7 +348,7 @@ label.glyco > select {
 }
 
 label.glyco:has(select:focus-visible) {
-  --main-border-color: oklch(from var(--base-color-darker) calc(l + 0.04) c h);
+  --main-border-color: var(--focus-element-border);
 }
 
 label.glyco > select:focus-visible {
