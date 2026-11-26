@@ -93,15 +93,17 @@ function dedupeAliases(siteRoot, names) {
   return aliases;
 }
 
-// SKIP_AUTHENTICATION added alongside the other two: cloudflare.js reads
-// process.env.SKIP_AUTHENTICATION directly, and EnvironmentPlugin's array
-// form throws a clear build-time error for any listed var that isn't
-// defined in the environment at all (empty string is fine, undefined is
-// not) — better than the alternative, a `process is not defined`
-// ReferenceError at runtime once this bundle actually loads in a browser.
-// ENABLE_ALL_FLAGS is the same idea for getFlags()'s dev override — see
-// cloudflare.js.
-const ENV_VARIABLES = ['ROOT_API', 'CLIENT_ID', 'SKIP_AUTHENTICATION', 'ENABLE_ALL_FLAGS'];
+// cloudflare.js reads process.env.ROOT_API/CLIENT_ID/SKIP_AUTHENTICATION/
+// ENABLE_ALL_FLAGS directly; without EnvironmentPlugin supplying them,
+// there's no `process` global in the browser at all and referencing any of
+// them throws `process is not defined` the moment that code runs. The
+// object-with-defaults form (empty string for each) rather than
+// EnvironmentPlugin's array form is deliberate: the array form throws a
+// build-time error for any listed var that isn't defined in the environment
+// at all, which glycome's own build always supplies (via site-env.sh) but
+// glycopacity-hugo's and workbench's don't always — both already run their
+// own builds today with these left unset, relying on empty-string defaults.
+const ENV_DEFAULTS = { ROOT_API: '', CLIENT_ID: '', SKIP_AUTHENTICATION: '', ENABLE_ALL_FLAGS: '' };
 
 // Exported as a factory, not a static object, so each site can supply its
 // own entries/dedupe list/output locations. Every option defaults to
@@ -204,6 +206,17 @@ module.exports = function createBaseConfig(options = {}) {
         { test: /icons\.svg$/, type: 'asset/source' },
         {
           test: /\.js$/,
+          // Scoped to the theme's own source: this rule exists to transpile
+          // the theme's src/ files, not a consuming site's own JS or its
+          // node_modules. An unscoped version of this rule applying babel +
+          // core-js@2 polyfills across an entire site's own source tree
+          // (which may ship modern-syntax-only, untranspiled, on purpose —
+          // glycopacity-hugo and workbench both do) would be a major,
+          // unintended build-time-cost and bundle-size regression. A site
+          // that wants its own source/deps babel-transpiled too adds its
+          // own separate rule in its own config, same as glycome already
+          // does for sviewer/glycan.js/summary-protviewer.
+          include: [themeSrcDir],
           exclude: [/logic-solver/],
           use: {
             loader: 'babel-loader',
@@ -233,7 +246,7 @@ module.exports = function createBaseConfig(options = {}) {
 
     plugins: [
       new HugoManifestWriter(dataDir),
-      new webpack.EnvironmentPlugin(ENV_VARIABLES),
+      new webpack.EnvironmentPlugin(ENV_DEFAULTS),
     ],
   };
 };
