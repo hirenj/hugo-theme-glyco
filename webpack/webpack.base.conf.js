@@ -2,7 +2,7 @@
 
 const path = require('path');
 const fs = require('fs');
-const webpack = require('webpack');
+const { createRequire } = require('module');
 
 // ---- Theme entries, auto-discovered ----
 // Every consuming site needs these same theme-owned bundles (the header's
@@ -85,10 +85,25 @@ class HugoManifestWriter {
 // copies. Each site passes the list of package names it actually needs
 // deduped (its own `dedupe` option below) rather than this file hardcoding
 // one site's specific set.
+//
+// Exact-match only (the trailing $): a prefix alias (no $) rewrites ANY
+// subpath import, e.g. 'glycan.js/sugar', to a raw filesystem path under
+// the aliased directory — bypassing that package's own package.json
+// "exports" map entirely. glycan.js's real files live under its own js/
+// subdirectory, not at its package root, so a prefix alias breaks every
+// subpath import of it with "Module not found" (confirmed building
+// workbench). mascp-jstools happens to tolerate a prefix alias only
+// because it ships deliberate root-level re-export shims for exactly this
+// reason (e.g. GatorDataReader.js re-exporting ./js/lib/GatorDataReader.js)
+// — not something to assume of an arbitrary deduped package. A site that
+// also needs a specific subpath deduped (as glycome's own mascp-jstools
+// alias did) adds that one package's prefix alias itself, having verified
+// it's safe for that package specifically, rather than this shared helper
+// guessing for every package passed to it.
 function dedupeAliases(siteRoot, names) {
   const aliases = {};
   for (const name of names) {
-    aliases[name] = path.join(siteRoot, 'node_modules', name);
+    aliases[`${name}$`] = path.join(siteRoot, 'node_modules', name);
   }
   return aliases;
 }
@@ -116,10 +131,36 @@ const ENV_DEFAULTS = { ROOT_API: '', CLIENT_ID: '', SKIP_AUTHENTICATION: '', ENA
 // as the previous static-object export did.
 module.exports = function createBaseConfig(options = {}) {
   const siteRoot    = options.siteRoot    || process.cwd();
+  // IMPORTANT for a site reaching this theme through a SYMLINKED local
+  // dependency (ccg-shared-elements, as workbench and glycome both do): the
+  // default below resolves relative to THIS FILE's own __dirname, which
+  // Node always reports as the real, de-symlinked location
+  // (/workspaces/ccg-shared-elements/hugo-theme-glyco/webpack, outside the
+  // site entirely) — not the site's own node_modules/... path. Every theme
+  // entry's webpack module context would then be rooted outside the site's
+  // directory tree, breaking every one of its bare-specifier imports back
+  // into the site's own node_modules (ccg-shared-elements/styles,
+  // @simplewebauthn/browser, neon-glycan.js/theme, ...) — confirmed
+  // building workbench. Such a site MUST pass `themeSrc` explicitly, built
+  // from ITS OWN __dirname as a literal 'node_modules/...' string (never
+  // resolved through the symlink) — see workbench's or glycome's own
+  // webpack.config.js for the pattern. A site that reaches the theme any
+  // other way (glyco_me-docs's Hugo-submodule layout, or a plain,
+  // non-symlinked npm install like glycopacity-hugo's) can rely on this
+  // default.
   const themeSrcDir = options.themeSrc    || path.resolve(__dirname, '../src');
   const staticDir   = options.staticDir   || path.resolve(siteRoot, 'static');
   const dataDir     = options.dataDir     || path.resolve(siteRoot, 'data');
   const dedupe      = options.dedupe      || [];
+
+  // Resolved relative to the SITE's own package.json, not this file's own
+  // location: when the theme is reached through a symlinked local
+  // dependency (ccg-shared-elements, as glycome and workbench both do),
+  // this file's real path is outside the site entirely (e.g.
+  // /workspaces/ccg-shared-elements/hugo-theme-glyco/webpack/...), so a
+  // plain top-level `require('webpack')` here would search upward from
+  // THAT real path and never find the site's own node_modules/webpack.
+  const webpack = createRequire(path.join(siteRoot, 'package.json'))('webpack');
 
   const entry = { ...themeEntries(themeSrcDir), ...(options.entry || {}) };
 
@@ -150,7 +191,7 @@ module.exports = function createBaseConfig(options = {}) {
       // node_modules and treats their edits as immutable/unwatched.
       symlinks: false,
       alias: {
-        'glycan.js': path.resolve(siteRoot, 'node_modules/glycan.js'),
+        'glycan.js$': path.resolve(siteRoot, 'node_modules/glycan.js'),
         ...dedupeAliases(siteRoot, dedupe),
       },
     },
