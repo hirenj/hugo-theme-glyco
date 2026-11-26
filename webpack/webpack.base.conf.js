@@ -1,24 +1,96 @@
+'use strict';
+
 const path = require('path');
-const webpack = require('webpack');
 const fs = require('fs');
+const webpack = require('webpack');
 
-const fsExtra = require('fs-extra')
-
-function cleanOldBuilds () {
-  fsExtra.emptyDirSync(path.resolve(process.cwd(), 'static/js'))
-  fsExtra.emptyDirSync(path.resolve(process.cwd(), 'static/css/webpack'))
+// ---- Theme entries, auto-discovered ----
+// Every consuming site needs these same theme-owned bundles (the header's
+// login widget, searchbox, etc.) built alongside its own. Discovering them
+// by directory, rather than each site hand-listing the files, is what this
+// function replaces: glycopacity-hugo and workbench's own configs had each
+// drifted to list only 3 of the 5 real entries (missing
+// theme/partials_full_auth and theme/_default_login_callback) simply from
+// manually-kept lists falling out of sync with the theme's own src/ files.
+function findJsFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter(f => path.extname(f) === '.js').map(f => path.join(dir, f));
 }
 
-class WebpackHashWriter {
-  apply(compiler) {
-    compiler.hooks.done.tap('_data webpack.yml', (stats) => {
-      const content = 'hash: ' + stats.hash;
-      fs.writeFileSync(path.join(process.cwd(), 'data', 'webpack.yml'), content);
-    });
-
-    compiler.hooks.beforeRun.tap('clean builds', cleanOldBuilds);
-    compiler.hooks.watchRun.tap('clean builds watch', cleanOldBuilds);
+function themeEntries(themeSrcDir) {
+  const entries = {
+    'theme/common_bootstrap': path.join(themeSrcDir, 'common_bootstrap.js'),
+  };
+  for (const sub of ['partials', '_default']) {
+    for (const file of findJsFiles(path.join(themeSrcDir, sub))) {
+      entries[`theme/${sub}_${path.parse(file).name}`] = file;
+    }
   }
+  return entries;
+}
+
+// ---- Hugo manifest writer ----
+// Writes {chunkName: filename, chunkName + '.css': cssFilename} to
+// <dataDir>/webpack.json. The theme's own layout partials (head.html,
+// jspage_common.html, searchbox.html, ...) already read this as their
+// "manifest format" branch, falling back to a single global `$wp.hash` only
+// when it's absent — so every site moving to this writer is a template
+// no-op. The payoff over a single global hash (glycopacity-hugo's and
+// workbench's current WebpackHashWriter/WorkbenchHashWriter/
+// GlycopacityHashWriter) is real: with one hash, EVERY chunk's filename
+// changes on EVERY deploy, so every visitor re-downloads every chunk even
+// when its content didn't change (vendor, xlsx, vendor-viewer, ...). A
+// per-chunk content hash only changes the filename of chunks whose content
+// actually changed, so unaffected chunks stay cached across a deploy.
+class HugoManifestWriter {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+  }
+  apply(compiler) {
+    compiler.hooks.done.tap('HugoManifestWriter', stats => {
+      const manifest = {};
+      for (const chunk of stats.compilation.chunks) {
+        if (!chunk.name) continue;
+        const files = Array.from(chunk.files);
+        const jsFile = files.find(f => f.endsWith('.js'));
+        const cssFile = files.find(f => f.endsWith('.css'));
+        if (jsFile) manifest[chunk.name] = jsFile;
+        // Normalize "../css/foo.css" (relative to the JS output dir) → "css/foo.css"
+        if (cssFile) manifest[chunk.name + '.css'] = cssFile.replace(/^\.\.\//, '');
+      }
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(this.dataDir, 'webpack.json'),
+        JSON.stringify(manifest, null, '  ')
+      );
+      // Hugo loads every data/webpack.* file into the same .Site.Data.webpack
+      // key; a leftover legacy webpack.yml (the old single-hash format) next
+      // to this one is ambiguous. Remove it so only the manifest remains.
+      for (const legacy of ['webpack.yml', 'webpack.yaml']) {
+        const legacyPath = path.join(this.dataDir, legacy);
+        if (fs.existsSync(legacyPath)) fs.unlinkSync(legacyPath);
+      }
+    });
+  }
+}
+
+// ---- Dedup aliases for locally-symlinked sibling packages ----
+// A package reached via a symlinked local dependency (ccg-shared-elements,
+// sviewer, mascp-jstools, ...) carries its OWN nested node_modules copy of
+// whatever it depends on. Without forcing those back to the site's own
+// top-level copy, singleton libraries load twice in the same bundle: Lit
+// warns about "multiple versions loaded", mascp-jstools throws
+// "Cannot define multiple custom elements with the same tag name", and
+// glycan.js's exported constants fail identity checks across the two
+// copies. Each site passes the list of package names it actually needs
+// deduped (its own `dedupe` option below) rather than this file hardcoding
+// one site's specific set.
+function dedupeAliases(siteRoot, names) {
+  const aliases = {};
+  for (const name of names) {
+    aliases[name] = path.join(siteRoot, 'node_modules', name);
+  }
+  return aliases;
 }
 
 // SKIP_AUTHENTICATION added alongside the other two: cloudflare.js reads
@@ -31,129 +103,137 @@ class WebpackHashWriter {
 // cloudflare.js.
 const ENV_VARIABLES = ['ROOT_API', 'CLIENT_ID', 'SKIP_AUTHENTICATION', 'ENABLE_ALL_FLAGS'];
 
-const theme = 'hugo-theme-glyco';
+// Exported as a factory, not a static object, so each site can supply its
+// own entries/dedupe list/output locations. Every option defaults to
+// exactly what the simplest current consumer (glyco_me-docs: no entries or
+// symlinked deps of its own, Hugo content at its repo root, not under a
+// hugo/ subdirectory) needs — so a site requiring this with no options,
+// or webpack-cli invoking it directly as a config function `(env, argv) =>
+// config` (same calling convention, these just come through as `options`
+// and are safely ignored since nothing here reads them), behaves exactly
+// as the previous static-object export did.
+module.exports = function createBaseConfig(options = {}) {
+  const siteRoot    = options.siteRoot    || process.cwd();
+  const themeSrcDir = options.themeSrc    || path.resolve(__dirname, '../src');
+  const staticDir   = options.staticDir   || path.resolve(siteRoot, 'static');
+  const dataDir     = options.dataDir     || path.resolve(siteRoot, 'data');
+  const dedupe      = options.dedupe      || [];
 
+  const entry = { ...themeEntries(themeSrcDir), ...(options.entry || {}) };
 
-const find_files = (dirname) => {
-  let dir = path.resolve(__dirname, dirname);
-  if (fs.existsSync(dir)) {
-    return fs.readdirSync(dir).map( file => path.join(dirname,file));
-  }
-  return [];
-};
+  return {
+    entry,
 
-const entry = {};
-
-let jsFiles = [...find_files(path.join(process.cwd(),'src/pages/')),...find_files(`../src/partials/`),...find_files(`../src/_default/`)];
-
-jsFiles.forEach((filepath) => {
-  let filename = path.basename(filepath);
-  let js_scope = path.resolve(__dirname,filepath).indexOf(path.resolve(__dirname,"..")) === 0 ? 'theme' : 'site' ;
-  let file_type = path.basename(path.dirname(filepath));
-  let file_base = path.parse(filename).name;
-  if (path.parse(filename).ext === '.js') entry[`${js_scope}/${file_type}_${file_base}`] = path.resolve(__dirname,filepath);
-});
-
-entry['theme/common_bootstrap'] = path.resolve( __dirname, `../src/common_bootstrap.js`);
-
-module.exports = {
-  entry,
-  devtool: 'source-map',
-  mode: 'development',
-  output: {
-    path: path.resolve(process.cwd(), 'static/js'),
-    filename: '[name].[hash].js'
-  },
-  // This config is invoked with `process.cwd()` at the consuming site's root
-  // (e.g. glyco_me-docs), but the theme's own loader devDependencies
-  // (babel-loader, css-loader, ...) are declared on the theme's own
-  // package.json and npm doesn't always hoist them above this package's own
-  // node_modules — resolve loaders from both places.
-  resolveLoader: {
-    modules: ['node_modules', path.resolve(__dirname, '../node_modules')],
-  },
-  optimization: {
-    runtimeChunk: 'single', // enable "runtime" chunk
-    splitChunks: {
-      cacheGroups: {
-        commons: {
-          name: "commons",
-          chunks: "initial",
-          minChunks: 2
-        },
-        vendor: {
-          test: /[\\/]node_modules[\\/]/,
-          name: 'vendor',
-          chunks: 'all'
-        }
-      }
-    }
-  },  
-  resolve: {
-    alias: {
-      'glycan.js' : path.resolve('./node_modules/glycan.js')
+    output: {
+      path: path.resolve(staticDir, 'js'),
+      filename: '[name].[contenthash:8].js',
+      chunkFilename: 'chunks/[id].[contenthash:8].js',
     },
-  },
-  module: {
-    rules: [
-    // glycosuite.css is imported as plain text by
-    // js/components/ccg-styles.js (`glycoStyles.replaceSync(css_data)`) to
-    // build a constructable stylesheet adopted into ccg-userstatus's shadow
-    // root — asset/source gives it back as a plain string, which is what
-    // replaceSync() needs; css-loader would give back whatever module shape
-    // it produces instead, silently leaving <ccg-userstatus> unstyled.
-    // (webpack 5's built-in Asset Modules replace what raw-loader used to be
-    // needed for - no extra dependency or loader step required.)
-    {
-      test: /glycosuite\.css$/,
-      type: 'asset/source'
+
+    // This config is invoked with the consuming site's root as `siteRoot`
+    // (process.cwd() if not given, e.g. glyco_me-docs), but the theme's own
+    // loader devDependencies (babel-loader, css-loader, ...) are declared on
+    // the theme's own package.json and npm doesn't always hoist them above
+    // this package's own node_modules — resolve loaders from both places.
+    resolveLoader: {
+      modules: ['node_modules', path.resolve(__dirname, '../node_modules')],
     },
-    // neon.css (neon-glycan.js) is imported as plain text by its own theme.js (loadCss), then
-    // injected into a <style> tag by theme-takeover.js once secret mode first activates - same
-    // plain-text reasoning as glycosuite.css above, not css-loader's module shape.
-    {
-      test: /neon\.css$/,
-      type: 'asset/source'
+
+    resolve: {
+      // Needed for npm-linked/symlinked local packages (sviewer, glycan.js,
+      // zdog-glycan.js, mascp-jstools, ccg-shared-elements, ...): webpack
+      // must record their path as given, not resolve through the symlink to
+      // their real location, or `snapshot.managedPaths` below (matched
+      // against the resolved path) fails to recognise them as outside
+      // node_modules and treats their edits as immutable/unwatched.
+      symlinks: false,
+      alias: {
+        'glycan.js': path.resolve(siteRoot, 'node_modules/glycan.js'),
+        ...dedupeAliases(siteRoot, dedupe),
+      },
     },
-    {
-      test: /sugars\.svg$/,
-      type: 'asset/source'
+
+    // Without this, edits to a symlinked local dependency that LOOKS like
+    // it's inside node_modules (its install path is, even though it's
+    // really a live working copy elsewhere) are invisible to webpack's
+    // rebuild — this is the actual bug behind mascp-jstools's gradient fix
+    // not showing up until a dev-server restart.
+    snapshot: {
+      managedPaths: [],
     },
-    {
-      test: /icons\.svg$/,
-      type: 'asset/source'
-    },
-    {
-      test: /\.js$/,
-      exclude: [
-          /logic-solver/
-      ],
-      use: {
-        loader: 'babel-loader',
-        options: {
-          babelrc: false,
-          presets: [
-            ['@babel/preset-env', {
-              modules: false,
-              corejs: 'core-js@2',
-              useBuiltIns: 'entry',
-              targets: {
-                browsers: [
-                  'Chrome >= 60',
-                  'Safari >= 10.1',
-                  'iOS >= 10.3',
-                  'Firefox >= 54',
-                  'Edge >= 15',
-                ],
-              },
-            }],
-          ],
+
+    optimization: {
+      runtimeChunk: 'single',
+      splitChunks: {
+        cacheGroups: {
+          commons: {
+            name: 'commons',
+            chunks: 'initial',
+            minChunks: 2,
+            priority: 5,
+          },
+          vendor: {
+            test: /[\\/]node_modules[\\/]/,
+            name: 'vendor',
+            chunks: 'all',
+            priority: 10,
+          },
         },
       },
-    }],
-  },
-  plugins: [
-    new WebpackHashWriter(),
-    new webpack.EnvironmentPlugin(ENV_VARIABLES)
-  ],
+    },
+
+    module: {
+      rules: [
+        // glycosuite.css is imported as plain text by
+        // js/components/ccg-styles.js (`glycoStyles.replaceSync(css_data)`)
+        // to build a constructable stylesheet adopted into ccg-userstatus's
+        // shadow root — asset/source gives it back as a plain string, which
+        // is what replaceSync() needs; css-loader would give back whatever
+        // module shape it produces instead, silently leaving
+        // <ccg-userstatus> unstyled. (webpack 5's built-in Asset Modules
+        // replace what raw-loader used to be needed for - no extra
+        // dependency or loader step required.)
+        { test: /glycosuite\.css$/, type: 'asset/source' },
+        // neon.css (neon-glycan.js) is imported as plain text by its own
+        // theme.js (loadCss), then injected into a <style> tag by
+        // theme-takeover.js once secret mode first activates - same
+        // plain-text reasoning as glycosuite.css above, not css-loader's
+        // module shape.
+        { test: /neon\.css$/, type: 'asset/source' },
+        { test: /sugars\.svg$/, type: 'asset/source' },
+        { test: /icons\.svg$/, type: 'asset/source' },
+        {
+          test: /\.js$/,
+          exclude: [/logic-solver/],
+          use: {
+            loader: 'babel-loader',
+            options: {
+              babelrc: false,
+              presets: [
+                ['@babel/preset-env', {
+                  modules: false,
+                  corejs: 'core-js@2',
+                  useBuiltIns: 'entry',
+                  targets: {
+                    browsers: [
+                      'Chrome >= 60',
+                      'Safari >= 10.1',
+                      'iOS >= 10.3',
+                      'Firefox >= 54',
+                      'Edge >= 15',
+                    ],
+                  },
+                }],
+              ],
+            },
+          },
+        },
+      ],
+    },
+
+    plugins: [
+      new HugoManifestWriter(dataDir),
+      new webpack.EnvironmentPlugin(ENV_VARIABLES),
+    ],
+  };
 };
