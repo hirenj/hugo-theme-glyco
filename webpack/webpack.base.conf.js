@@ -140,7 +140,7 @@ module.exports = function createBaseConfig(options = {}) {
   // entry's webpack module context would then be rooted outside the site's
   // directory tree, breaking every one of its bare-specifier imports back
   // into the site's own node_modules (ccg-shared-elements/styles,
-  // @simplewebauthn/browser, neon-glycan.js/theme, ...) — confirmed
+  // @simplewebauthn/browser, a site's secretThemes module's own imports, ...) — confirmed
   // building workbench. Such a site MUST pass `themeSrc` explicitly, built
   // from ITS OWN __dirname as a literal 'node_modules/...' string (never
   // resolved through the symlink) — see workbench's or glycome's own
@@ -152,6 +152,11 @@ module.exports = function createBaseConfig(options = {}) {
   const staticDir   = options.staticDir   || path.resolve(siteRoot, 'static');
   const dataDir     = options.dataDir     || path.resolve(siteRoot, 'data');
   const dedupe      = options.dedupe      || [];
+  // The site's own secret-mode theme list (see src/js/secret-mode.js for its shape) - a path to a
+  // module default-exporting { name: themeDescriptor }. Aliased to 'secret-themes', which
+  // secret-mode.js imports, so the site's list is bundled straight into theme/common_bootstrap.
+  // Without it, the alias points at an empty list and secret mode does nothing on that site.
+  const secretThemes = options.secretThemes || path.join(themeSrcDir, 'js/no-secret-themes.js');
 
   // Resolved relative to the SITE's own package.json, not this file's own
   // location: when the theme is reached through a symlinked local
@@ -193,6 +198,7 @@ module.exports = function createBaseConfig(options = {}) {
       alias: {
         'glycan.js$': path.resolve(siteRoot, 'node_modules/glycan.js'),
         ...dedupeAliases(siteRoot, dedupe),
+        'secret-themes$': secretThemes,
       },
     },
 
@@ -215,10 +221,19 @@ module.exports = function createBaseConfig(options = {}) {
             minChunks: 2,
             priority: 5,
           },
+          // 'initial', not 'all': with one fixed name, 'all' merged every
+          // node_modules module reached only through a dynamic import() into
+          // this one vendor.js that every page loads - secret-mode theme CSS
+          // and music, Tone.js, lazily registered renderers - defeating the
+          // laziness. Async-only modules now fall through to webpack's own
+          // default splitting: one chunk per import() (named by its
+          // webpackChunkName, e.g. tinsel-css, tinsel-music, renderer-tinsel),
+          // with modules shared between async chunks (Tone.js, used by every
+          // theme's music) split into a chunk of their own, fetched once.
           vendor: {
             test: /[\\/]node_modules[\\/]/,
             name: 'vendor',
-            chunks: 'all',
+            chunks: 'initial',
             priority: 10,
           },
         },
@@ -237,12 +252,13 @@ module.exports = function createBaseConfig(options = {}) {
         // replace what raw-loader used to be needed for - no extra
         // dependency or loader step required.)
         { test: /glycosuite\.css$/, type: 'asset/source' },
-        // neon.css (neon-glycan.js) is imported as plain text by its own
-        // theme.js (loadCss), then injected into a <style> tag by
-        // theme-takeover.js once secret mode first activates - same
-        // plain-text reasoning as glycosuite.css above, not css-loader's
-        // module shape.
-        { test: /neon\.css$/, type: 'asset/source' },
+        // A theme provider's CSS (neon-glycan.js's neon.css,
+        // tinsel-glycan.js's tinsel.css, ...) is imported as plain text by
+        // that package's own theme.js (loadCss), then injected into a
+        // <style> tag by theme-takeover.js once secret mode first
+        // activates - same plain-text reasoning as glycosuite.css above,
+        // not css-loader's module shape.
+        { test: /-glycan\.js[\\/][^\\/]+\.css$/, type: 'asset/source' },
         { test: /sugars\.svg$/, type: 'asset/source' },
         { test: /icons\.svg$/, type: 'asset/source' },
         {

@@ -1,30 +1,54 @@
-// Secret neon mode (plans/secret-neon-mode.md, plans/theme-takeover-architecture.md): type the
-// Konami code anywhere to toggle a dark, laser-glow theme (neon.css) and switch every
-// glycan-drawing widget on the page to the 'neon' renderer. Not persisted - a reload, the same
-// code again, or Escape all leave it.
+// Secret mode (plans/secret-neon-mode.md, plans/theme-takeover-architecture.md): type the Konami
+// code anywhere (or, on touch devices, keep tapping the menubar for 10s) to toggle a whole-page
+// theme takeover - a reskin plus every glycan-drawing widget switched to that theme's renderer.
+// Not persisted - a reload, the same trigger again, or Escape all leave it.
 //
-// This file is now just the trigger: it registers 'neon' with theme-takeover.js's generic
-// controller once, then does nothing but match the Konami sequence and call applyTheme('neon')/
-// revertTheme('neon') - the controller (not this file) owns actually touching the DOM. The
-// renderer-swap mechanics, previously hardcoded here, now live in theme-takeover.js; see its own
-// comments for how they work.
+// This file is only the trigger. It owns no themes: the consuming SITE decides which themes exist
+// by passing `secretThemes` (a path to its own module) to webpack.base.conf.js, which aliases it
+// to 'secret-themes' below. That module default-exports { name: descriptor }, each descriptor
+// being a provider package's own theme export, e.g.
 //
-// Everything neon-specific (the renderer name, neon.css's cssVars, and how to load its CSS and
-// its Tone.js music) comes from neon-glycan.js's own theme descriptor - this file only knows
-// Konami codes and Escape now, per plans/theme-takeover-architecture.md's provider/controller
-// split. loadMusic/loadCss there are both dynamic import()s, only fetched the first time secret
-// mode actually activates on a page; see that module's own comment for why the activating
-// keypress's user gesture matters for Tone.start().
+//     import * as neon from 'neon-glycan.js/theme';
+//     import * as tinsel from 'tinsel-glycan.js/theme';
+//     export default { neon, tinsel };
+//
+// A descriptor's own loadRenderer (see theme-takeover.js) registers its renderer with sviewer, so
+// the site needn't. A site that passes nothing gets no-secret-themes.js ({}), and this file does
+// nothing at all.
+//
+// WHICH registered theme a trigger applies comes from the logged-in user's `secretTheme`
+// preference (the same /api/prefs blob as `color`/`renderer` - see auth/cloudflare.js), so it can
+// be changed per user, or bulk-set for everyone on a schedule, without a redeploy. Anonymous
+// users, an unset preference, or a name this site didn't register all fall back to the site
+// module's FIRST entry.
+//
+// The preference is fetched once at page load, not on trigger: applyTheme() has to run
+// synchronously inside the activating keydown/pointerup so the theme's dynamic import() of its
+// music starts within the user gesture (Tone.start() needs one). getLoginStatus()/getPrefs() are
+// cached promises shared with ccg-userstatus, so this adds no extra request on a page that already
+// shows the header's user widget.
 
 import { registerTheme, applyTheme, revertTheme, isThemeActive } from './theme-takeover.js';
-import { renderer, cssVars, loadMusic, loadCss } from 'neon-glycan.js/theme';
+import { getLoginStatus, getPrefs } from './auth/cloudflare.js';
+import themes from 'secret-themes';
 
-const THEME = 'neon';
+const names = Object.keys(themes);
+for (const name of names) registerTheme(name, themes[name]);
 
-const SEQUENCE = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown',
-    'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a'];
+let preferred = names[0];
+// The theme this trigger actually applied, so a revert targets it even if the preference
+// resolved to something else in the meantime.
+let applied = null;
 
-registerTheme(THEME, { renderer, cssVars, loadMusic, loadCss });
+function toggle() {
+    if (applied && isThemeActive(applied)) {
+        revertTheme(applied);
+        applied = null;
+    } else {
+        applied = preferred;
+        applyTheme(applied);
+    }
+}
 
 // document.activeElement is retargeted to the shadow *host* when focus is inside an open shadow
 // root - this codebase has real shadow-DOM text inputs a user could legitimately be typing into
@@ -36,33 +60,70 @@ function isTypingTarget() {
     return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 }
 
-function toggle() {
-    if (isThemeActive(THEME)) revertTheme(THEME);
-    else applyTheme(THEME);
-}
+const SEQUENCE = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown',
+    'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a'];
 
-let index = 0;
+// Rapid tapping on the menubar toggles too, for phones/tablets that have no arrow keys: keep
+// tapping the menubar (header.html's menubar.html partial, `section.menu`) with no gap longer than
+// MAX_GAP_MS, and once that unbroken streak has lasted TAP_STREAK_MS the theme toggles.
+//
+// pointerup rather than pointerdown/click: for touch input it's pointerup that counts as a "user
+// activation", so toggle() runs inside a real gesture and Tone.start() can unlock audio, same as
+// the Konami keydown. Delegated from document so it doesn't matter when the menubar is parsed.
+// Cost: one closest() lookup per pointerup anywhere on the page - negligible.
+const MAX_GAP_MS = 500;
+const TAP_STREAK_MS = 10000;
 
-window.addEventListener('keydown', (ev) => {
-    if (isTypingTarget()) return;
+function installTriggers() {
+    let index = 0;
 
-    if (ev.key === 'Escape') {
-        if (isThemeActive(THEME)) { toggle(); ev.preventDefault(); }
-        return;
-    }
+    window.addEventListener('keydown', (ev) => {
+        if (isTypingTarget()) return;
 
-    const want = SEQUENCE[index];
-    const got = want.length === 1 ? ev.key.toLowerCase() : ev.key;
-    if (got === want) {
-        index += 1;
-        if (index === SEQUENCE.length) {
-            index = 0;
+        if (ev.key === 'Escape') {
+            if (applied && isThemeActive(applied)) { toggle(); ev.preventDefault(); }
+            return;
+        }
+
+        const want = SEQUENCE[index];
+        const got = want.length === 1 ? ev.key.toLowerCase() : ev.key;
+        if (got === want) {
+            index += 1;
+            if (index === SEQUENCE.length) {
+                index = 0;
+                toggle();
+            }
+        } else {
+            // Rolling restart: a wrong key might itself be a valid *first* key - the only
+            // self-overlap this exact sequence has is SEQUENCE[0] ('ArrowUp') repeating at
+            // SEQUENCE[1].
+            index = (got === SEQUENCE[0]) ? 1 : 0;
+        }
+    });
+
+    let streakStart = 0;
+    let lastTap = 0;
+
+    document.addEventListener('pointerup', (ev) => {
+        if (!ev.target.closest?.('section.menu')) return;
+
+        const now = ev.timeStamp;
+        if (now - lastTap > MAX_GAP_MS) streakStart = now;
+        lastTap = now;
+
+        if (now - streakStart >= TAP_STREAK_MS) {
+            streakStart = now;
+            lastTap = 0;
             toggle();
         }
-    } else {
-        // Rolling restart: a wrong key might itself be a valid *first* key - the only
-        // self-overlap this exact sequence has is SEQUENCE[0] ('ArrowUp') repeating at
-        // SEQUENCE[1].
-        index = (got === SEQUENCE[0]) ? 1 : 0;
-    }
-});
+    });
+}
+
+if (names.length) {
+    installTriggers();
+    getLoginStatus()
+        .then((loggedIn) => (loggedIn ? getPrefs() : {}))
+        .then((prefs) => {
+            if (Object.prototype.hasOwnProperty.call(themes, prefs.secretTheme)) preferred = prefs.secretTheme;
+        });
+}

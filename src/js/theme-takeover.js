@@ -67,9 +67,35 @@ const injectedCss = new Set();
 //                        proceeds (renderer swap and cssVars land immediately; the theme's visual
 //                        CSS rules may paint a beat later - a brief, accepted flash, same tradeoff
 //                        loadMusic already makes for when the audio actually starts).
+//   loadRenderer:        optional () => Promise<RendererClass>, e.g. () => import('x-glycan.js')
+//                        .then((m) => m.XSVGRenderer). Added to sviewer's renderer registry under
+//                        `renderer` - see registerRendererLazily() below - so a site doesn't have
+//                        to registerRenderer() each theme's renderer itself.
 // }
 export function registerTheme(name, descriptor) {
-    registry.set(name, { dataTheme: name, cssVars: {}, ...descriptor });
+    const full = { dataTheme: name, cssVars: {}, ...descriptor };
+    registry.set(name, full);
+    if (full.loadRenderer && full.renderer) registerRendererLazily(full.renderer, full.loadRenderer);
+}
+
+// Adds a theme's renderer to sviewer's registry WITHOUT importing sviewer: this module is bundled
+// into every page, so a static `import { registerRenderer } from 'sviewer/lite'` would pull sviewer
+// and glycan.js core onto pages that draw no glycans. Instead, wait for the widget base class to be
+// defined (a page with no glycan widgets never defines it, so this never fires there - zero cost)
+// and write to the same Map registerRenderer() does, via the class's RegisteredRenderers getter.
+// The registry accepts a thunk returning a promise for the class, so the renderer package itself is
+// still only fetched the first time a widget actually switches to it.
+//
+// Done at registerTheme() time, not applyTheme(): applying sets the `renderer` attribute
+// synchronously, and sviewer looks the name up as soon as it sees that change, so the entry has to
+// already be there. A site's own explicit registerRenderer() for the same name (e.g. for direct
+// `renderer="tinsel"` use on a gallery page) wins and is left alone - it normally runs first, in
+// the same task the class is defined, before this promise callback.
+function registerRendererLazily(rendererName, loadRenderer) {
+    customElements.whenDefined('ccg-sviewer-lite').then(() => {
+        const renderers = customElements.get('ccg-sviewer-lite').RegisteredRenderers;
+        if (renderers && !renderers.has(rendererName)) renderers.set(rendererName, loadRenderer);
+    });
 }
 
 function ensureCss(name, descriptor) {
