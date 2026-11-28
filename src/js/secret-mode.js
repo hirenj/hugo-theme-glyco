@@ -1,5 +1,5 @@
 // Secret mode (plans/secret-neon-mode.md, plans/theme-takeover-architecture.md): type the Konami
-// code anywhere (or, on touch devices, keep tapping the menubar for 10s) to toggle a whole-page
+// code anywhere (or, on touch devices, keep tapping the page header for 10s) to toggle a whole-page
 // theme takeover - a reskin plus every glycan-drawing widget switched to that theme's renderer.
 // Not persisted - a reload, the same trigger again, or Escape all leave it.
 //
@@ -63,9 +63,10 @@ function isTypingTarget() {
 const SEQUENCE = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown',
     'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a'];
 
-// Rapid tapping on the menubar toggles too, for phones/tablets that have no arrow keys: keep
-// tapping the menubar (header.html's menubar.html partial, `section.menu`) with no gap longer than
-// MAX_GAP_MS, and once that unbroken streak has lasted TAP_STREAK_MS the theme toggles.
+// Rapid tapping on the page header toggles too, for phones/tablets that have no arrow keys: keep
+// tapping the header (header.html's `header.pageheader`: the logo bar and the menubar inside it)
+// with no gap longer than MAX_GAP_MS, and once that unbroken streak has lasted TAP_STREAK_MS the
+// theme toggles. Taps on a link there (the logo's home link, menu items) navigate instead.
 //
 // pointerup rather than pointerdown/click: for touch input it's pointerup that counts as a "user
 // activation", so toggle() runs inside a real gesture and Tone.start() can unlock audio, same as
@@ -105,7 +106,7 @@ function installTriggers() {
     let lastTap = 0;
 
     document.addEventListener('pointerup', (ev) => {
-        if (!ev.target.closest?.('section.menu')) return;
+        if (!ev.target.closest?.('header.pageheader')) return;
 
         const now = ev.timeStamp;
         if (now - lastTap > MAX_GAP_MS) streakStart = now;
