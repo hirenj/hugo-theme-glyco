@@ -16,11 +16,12 @@
 // the site needn't. A site that passes nothing gets no-secret-themes.js ({}), and this file does
 // nothing at all.
 //
-// WHICH registered theme a trigger applies comes from the logged-in user's `secretTheme`
-// preference (the same /api/prefs blob as `color`/`renderer` - see auth/cloudflare.js), so it can
-// be changed per user, or bulk-set for everyone on a schedule, without a redeploy. Anonymous
-// users, an unset preference, or a name this site didn't register all fall back to the site
-// module's FIRST entry.
+// WHICH registered theme a trigger applies comes from the `secretTheme` preference, so it can be
+// changed without a redeploy: the logged-in user's own (the same /api/prefs blob as
+// `color`/`renderer` - see auth/cloudflare.js) if they have one, else the site-wide default
+// (/api/site-prefs, which is all an anonymous user gets). Both are set with ccg-shared-backend's
+// `just set-user-pref` / `just set-site-pref`. Neither set, or a name this site didn't register,
+// falls back to the site module's FIRST entry.
 //
 // The preference is fetched once at page load, not on trigger: applyTheme() has to run
 // synchronously inside the activating keydown/pointerup so the theme's dynamic import() of its
@@ -29,7 +30,7 @@
 // shows the header's user widget.
 
 import { registerTheme, applyTheme, revertTheme, isThemeActive } from './theme-takeover.js';
-import { getLoginStatus, getPrefs } from './auth/cloudflare.js';
+import { getLoginStatus, getPrefs, getSitePrefs } from './auth/cloudflare.js';
 import themes from 'secret-themes';
 
 const names = Object.keys(themes);
@@ -122,9 +123,13 @@ function installTriggers() {
 
 if (names.length) {
     installTriggers();
-    getLoginStatus()
-        .then((loggedIn) => (loggedIn ? getPrefs() : {}))
-        .then((prefs) => {
-            if (Object.prototype.hasOwnProperty.call(themes, prefs.secretTheme)) preferred = prefs.secretTheme;
-        });
+    const registered = (name) => Object.prototype.hasOwnProperty.call(themes, name);
+    Promise.all([
+        getSitePrefs(),
+        getLoginStatus().then((loggedIn) => (loggedIn ? getPrefs() : {})),
+    ]).then(([site, own]) => {
+        // The user's own choice wins; an unregistered name in it falls through to the site's.
+        const name = [own.secretTheme, site.secretTheme].find(registered);
+        if (name) preferred = name;
+    });
 }

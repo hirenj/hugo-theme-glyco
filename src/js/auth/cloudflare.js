@@ -77,6 +77,10 @@ const PREFS_URL = `${process.env.ROOT_API}/api/prefs`;
 // callers get `{ flags: [] }`, not a 401), so this is safe to call
 // unconditionally rather than gating it behind getLoginStatus() first.
 const FLAGS_URL = `${process.env.ROOT_API}/api/account/flags`;
+// Site-wide pref defaults (ccg-shared-backend's src/lib/site-prefs.mjs):
+// public, identity-free, the same shape as /api/prefs. What anonymous users
+// get, and what a logged-in user's own prefs are merged over.
+const SITE_PREFS_URL = `${process.env.ROOT_API}/api/site-prefs`;
 // Passkey register/login (src/lib/webauthn.mjs in ccg-shared-backend).
 const REGISTER_OPTIONS_URL = `${process.env.ROOT_API}/api/webauthn/register/options`;
 const REGISTER_VERIFY_URL = `${process.env.ROOT_API}/api/webauthn/register/verify`;
@@ -129,6 +133,7 @@ const ensureApiLogin = () => {
 let loginStatusPromise = null;
 let prefsPromise = null;
 let flagsPromise = null;
+let sitePrefsPromise = null;
 
 // Cached the same way getLoginStatus() caches loginStatusPromise — one fetch
 // per login session, not one per caller. Cleared whenever the login/logout
@@ -143,6 +148,25 @@ const getPrefs = () => {
             });
     }
     return prefsPromise;
+};
+
+// Site-wide defaults: one fetch per page load, never cleared (they don't
+// depend on who's logged in). No credentials: the endpoint ignores identity,
+// and leaving cookies off keeps the response cacheable. Same
+// SKIP_AUTHENTICATION short-circuit as getFlags(): a build with no Worker in
+// front has nothing to ask.
+const getSitePrefs = () => {
+    if (!sitePrefsPromise) {
+        sitePrefsPromise = process.env.SKIP_AUTHENTICATION
+            ? Promise.resolve({})
+            : fetch(SITE_PREFS_URL)
+                .then(response => response.ok ? response.json() : {})
+                .catch(err => {
+                    console.log('[auth] getSitePrefs: /api/site-prefs unreachable', err);
+                    return {};
+                });
+    }
+    return sitePrefsPromise;
 };
 
 // The endpoint replaces the whole blob (no server-side merge), so this reads
@@ -634,6 +658,7 @@ export {
     performLogout,
     getPrefs,
     setPrefs,
+    getSitePrefs,
     getFlags,
     getPreferredRenderer,
     setPreferredRenderer,
