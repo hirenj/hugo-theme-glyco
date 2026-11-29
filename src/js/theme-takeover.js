@@ -91,24 +91,33 @@ export function registerTheme(name, descriptor) {
 // already be there. A site's own explicit registerRenderer() for the same name (e.g. for direct
 // `renderer="tinsel"` use on a gallery page) wins and is left alone - it normally runs first, in
 // the same task the class is defined, before this promise callback.
+//
+// A renderer that fails to load (applyTheme() then reverts the takeover) draws with glycan.js's
+// plain SVGRenderer in the meantime - what sviewer itself falls back to for an unknown name - so
+// each widget's lookup doesn't end in an uncaught rejection. That SVGRenderer comes from
+// theme-shared.js (imported by secret-mode.js before this module runs): the site's own copy.
 function registerRendererLazily(rendererName, loadRenderer) {
     customElements.whenDefined('ccg-sviewer-lite').then(() => {
         const renderers = customElements.get('ccg-sviewer-lite').RegisteredRenderers;
-        if (renderers && !renderers.has(rendererName)) renderers.set(rendererName, loadRenderer);
+        if (renderers && !renderers.has(rendererName)) {
+            renderers.set(rendererName, () => loadRenderer().catch(() => globalThis.__glycoShared.load('glycan.js').then((m) => m.SVGRenderer)));
+        }
     });
 }
 
+// Returns the load's promise the first time (so applyTheme() can revert if it fails), null when
+// there's nothing to load.
 function ensureCss(name, descriptor) {
-    if (!descriptor.loadCss || injectedCss.has(name)) return;
+    if (!descriptor.loadCss || injectedCss.has(name)) return null;
     injectedCss.add(name);
-    descriptor.loadCss().then((cssText) => {
+    return descriptor.loadCss().then((cssText) => {
         const style = document.createElement('style');
         style.dataset.themeTakeover = name;
         style.textContent = cssText;
         document.head.appendChild(style);
     }).catch((err) => {
         injectedCss.delete(name);   // let a later applyTheme() retry
-        console.error(`theme-takeover: "${name}"'s CSS failed to load`, err);
+        throw err;
     });
 }
 
@@ -233,7 +242,6 @@ export function applyTheme(name, { scope = document.documentElement } = {}) {
     const descriptor = registry.get(name);
     if (!descriptor) throw new Error(`theme-takeover: no theme registered as "${name}"`);
     ensurePatched();
-    ensureCss(name, descriptor);
 
     const savedVars = {};
     for (const prop of Object.keys(descriptor.cssVars)) {
@@ -259,6 +267,18 @@ export function applyTheme(name, { scope = document.documentElement } = {}) {
         descriptor.loadMusic().then((m) => m.start()).catch((err) => console.error(`theme-takeover: "${name}"'s music failed to load`, err));
     }
     document.dispatchEvent(new CustomEvent('theme-takeover', { detail: { active: true, name, scope } }));
+
+    // A theme whose CSS or renderer can't load (a network error, or a chunk pruned by a themes
+    // deploy since this page loaded) reverts cleanly instead of leaving a half-themed page with
+    // blank widgets. Music stays optional: its failure above only logs. The renderer is loaded
+    // here as well as by sviewer (the same dynamic import, fetched once) only to learn whether it
+    // failed; sviewer's own lookup has no error path back to this module.
+    const failed = (what) => (err) => {
+        console.error(`theme-takeover: "${name}"'s ${what} failed to load; reverting`, err);
+        revertTheme(name, { scope });
+    };
+    ensureCss(name, descriptor)?.catch(failed('CSS'));
+    descriptor.loadRenderer?.().catch(failed('renderer'));
 }
 
 export function revertTheme(name, { scope = document.documentElement } = {}) {

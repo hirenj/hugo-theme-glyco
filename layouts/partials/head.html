@@ -79,8 +79,8 @@
 	</style>
 	{{ partial "global_styles.html" . }}
 	{{/* Secret-mode theme CSS (neon.css, tinsel.css, ...) is never linked here - secret-mode.js
-	     (bundled into common_bootstrap.js above, along with the site's own secretThemes list)
-	     pulls the active theme's CSS in as raw text via its descriptor's loadCss and injects it
+	     (bundled into common_bootstrap.js above) loads the glyco-themes bundle from /themes/ at
+	     run time and pulls the active theme's CSS in as raw text via its descriptor's loadCss, injecting it
 	     into a <style> tag itself, lazily, only the first time that theme actually activates on
 	     this page. See theme-takeover.js's ensureCss() and plans/theme-takeover-architecture.md. */}}
 </head>

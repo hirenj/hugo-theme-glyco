@@ -108,6 +108,51 @@ function dedupeAliases(siteRoot, names) {
   return aliases;
 }
 
+// ---- glycan.js subpaths: always the site's own copy ----
+// The 'glycan.js$' alias below sends the bare specifier to the site's own
+// node_modules/glycan.js; this does the same for every subpath glycan.js
+// exports ('glycan.js/svgcanvas', 'glycan.js/renderers/haworth', ...). The
+// theme's own src/js/theme-shared.js imports these to hand them to the
+// separately deployed themes bundle, and its imports otherwise resolve
+// upward from the theme's location, which for a symlinked
+// ccg-shared-elements reaches ccg-shared-elements/node_modules/glycan.js
+// first: a second copy, whose classes the themes would then subclass instead
+// of the ones the site's sviewer draws with.
+//
+// One exact alias per "exports" key with a plain string target, built from
+// the site's own glycan.js package.json, so a subpath still lands on the file
+// its exports map names (a prefix alias would bypass the exports map; see
+// dedupeAliases above). The paths stay under the site's node_modules, not
+// resolved through a symlink, so they match the paths webpack records for the
+// site's own imports of the same files (resolve.symlinks is false) and the
+// two are one module. Cost: one package.json read per build.
+//
+// Every glycan.js subpath theme-shared.js imports must be among them: one the
+// site's glycan.js doesn't export would quietly resolve to whatever nested
+// copy is found instead (or fail with webpack's less obvious message), so
+// that's a build error naming the fix. The specifiers are read from
+// theme-shared.js itself, so there's no second list to keep in step.
+function glycanSubpathAliases(siteRoot, themeSrcDir) {
+  const glycanRoot = path.join(siteRoot, 'node_modules', 'glycan.js');
+  const pkgFile = path.join(glycanRoot, 'package.json');
+  if (!fs.existsSync(pkgFile)) return {};
+  const exportsMap = JSON.parse(fs.readFileSync(pkgFile, 'utf8')).exports || {};
+  const aliases = {};
+  for (const [key, target] of Object.entries(exportsMap)) {
+    if (key === '.' || typeof target !== 'string' || !key.startsWith('./')) continue;
+    aliases[`glycan.js/${key.slice(2)}$`] = path.join(glycanRoot, target);
+  }
+  const shared = fs.readFileSync(path.join(themeSrcDir, 'js', 'theme-shared.js'), 'utf8');
+  const missing = [...shared.matchAll(/import\([^)]*'(glycan\.js\/[^']+)'\)/g)]
+    .map((m) => m[1])
+    .filter((spec) => !aliases[`${spec}$`]);
+  if (missing.length) {
+    throw new Error(`hugo-theme-glyco: this site's glycan.js (${glycanRoot}) doesn't export ${missing.join(', ')}, `
+      + 'which theme-shared.js shares with the themes bundle. Bump the site\'s glycan.js pin.');
+  }
+  return aliases;
+}
+
 // cloudflare.js reads process.env.ROOT_API/CLIENT_ID/SKIP_AUTHENTICATION/
 // ENABLE_ALL_FLAGS directly; without EnvironmentPlugin supplying them,
 // there's no `process` global in the browser at all and referencing any of
@@ -140,7 +185,7 @@ module.exports = function createBaseConfig(options = {}) {
   // entry's webpack module context would then be rooted outside the site's
   // directory tree, breaking every one of its bare-specifier imports back
   // into the site's own node_modules (ccg-shared-elements/styles,
-  // @simplewebauthn/browser, a site's secretThemes module's own imports, ...) — confirmed
+  // @simplewebauthn/browser, glycan.js, ...) — confirmed
   // building workbench. Such a site MUST pass `themeSrc` explicitly, built
   // from ITS OWN __dirname as a literal 'node_modules/...' string (never
   // resolved through the symlink) — see workbench's or glycome's own
@@ -152,11 +197,6 @@ module.exports = function createBaseConfig(options = {}) {
   const staticDir   = options.staticDir   || path.resolve(siteRoot, 'static');
   const dataDir     = options.dataDir     || path.resolve(siteRoot, 'data');
   const dedupe      = options.dedupe      || [];
-  // The site's own secret-mode theme list (see src/js/secret-mode.js for its shape) - a path to a
-  // module default-exporting { name: themeDescriptor }. Aliased to 'secret-themes', which
-  // secret-mode.js imports, so the site's list is bundled straight into theme/common_bootstrap.
-  // Without it, the alias points at an empty list and secret mode does nothing on that site.
-  const secretThemes = options.secretThemes || path.join(themeSrcDir, 'js/no-secret-themes.js');
 
   // Resolved relative to the SITE's own package.json, not this file's own
   // location: when the theme is reached through a symlinked local
@@ -197,8 +237,8 @@ module.exports = function createBaseConfig(options = {}) {
       symlinks: false,
       alias: {
         'glycan.js$': path.resolve(siteRoot, 'node_modules/glycan.js'),
+        ...glycanSubpathAliases(siteRoot, themeSrcDir),
         ...dedupeAliases(siteRoot, dedupe),
-        'secret-themes$': secretThemes,
       },
     },
 
@@ -223,13 +263,13 @@ module.exports = function createBaseConfig(options = {}) {
           },
           // 'initial', not 'all': with one fixed name, 'all' merged every
           // node_modules module reached only through a dynamic import() into
-          // this one vendor.js that every page loads - secret-mode theme CSS
-          // and music, Tone.js, lazily registered renderers - defeating the
+          // this one vendor.js that every page loads - lazily registered
+          // renderers, theme-shared.js's glycan.js thunks - defeating the
           // laziness. Async-only modules now fall through to webpack's own
           // default splitting: one chunk per import() (named by its
-          // webpackChunkName, e.g. tinsel-css, tinsel-music, renderer-tinsel),
-          // with modules shared between async chunks (Tone.js, used by every
-          // theme's music) split into a chunk of their own, fetched once.
+          // webpackChunkName, e.g. renderer-fiziko, renderer-haworth), with
+          // modules shared between async chunks split into a chunk of their
+          // own, fetched once.
           vendor: {
             test: /[\\/]node_modules[\\/]/,
             name: 'vendor',
