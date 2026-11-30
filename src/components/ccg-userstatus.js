@@ -103,6 +103,49 @@ tmpl.innerHTML = `
     .username { margin-right: 0.5em; cursor: pointer; -webkit-user-select: none; user-select: none; }
     button.glyco { cursor: pointer; }
 
+    /* Compact anonymous view: the two login links stacked, right edges
+       (and so the arrows) lined up. */
+    .login-links {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: flex-end;
+        vertical-align: middle;
+        line-height: 1.2;
+    }
+    .login-links label { cursor: pointer; }
+
+    /* Hero view: ORCID iD as a small badge just under the name, left edges
+       lined up. The column's baseline is the name's, so "Hi" stays level. */
+    .greeting-who {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: flex-start;
+    }
+    .orcid-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4em;
+        margin-top: 0.3em;
+        padding: 0.15em 0.6em 0.15em 0.2em;
+        border-radius: 1em;
+        border: 1px solid currentColor;
+        font-size: 0.18em;
+        font-weight: normal;
+        opacity: 0.8;
+    }
+    .orcid-mark {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 1.6em;
+        height: 1.6em;
+        border-radius: 50%;
+        background: #a6ce39; /* ORCID brand green */
+        color: #fff;
+        font-weight: bold;
+        font-size: 0.8em;
+    }
+
     :host([hero]) p {
         display: inline-block;
         position: absolute;
@@ -178,8 +221,10 @@ Alt+double-click to reset to default"></span>
 </template>
 
 <template id="compact-anonymous">
-    <label class="passkey-login" style="cursor:pointer; ">Log in &nbsp;&raquo;</label>
-    <label class="orcid-login" style="margin-left:0.75em;cursor:pointer;">ORCID &nbsp;&raquo;</label>
+    <span class="login-links">
+        <label class="passkey-login">Passkey &nbsp;&raquo;</label>
+        <label class="orcid-login">ORCID &nbsp;&raquo;</label>
+    </span>
 </template>
 
 <template id="hero-checking">
@@ -189,13 +234,13 @@ Alt+double-click to reset to default"></span>
 <template id="hero-anonymous">
     <p class="lastuser usermessage"></p>
     <div class="button_box">
-        <button class="glyco go" type="button">Go &nbsp;&raquo;</button>
+        <button class="glyco go" type="button">Passkey &nbsp;&raquo;</button>
         <button class="glyco orcid-go" type="button">ORCID &nbsp;&raquo;</button>
     </div>
 </template>
 
 <template id="hero-loggedin">
-    <p class="greeting usermessage"></p>
+    <p class="greeting usermessage">Hi <span class="greeting-who"><span class="greeting-name"></span></span></p>
     <div class="button_box">
         <button class="glyco logout" type="button">logout &nbsp;&raquo;</button>
     </div>
@@ -218,6 +263,8 @@ Alt+double-click to reset to default"></span>
         </div>
     </div>
 </template>
+
+<template id="orcid-badge"><span class="orcid-badge" title="ORCID iD"><span class="orcid-mark">iD</span><span class="orcid-badge-id"></span></span></template>
 
 <template id="orcid-linked"><span>ORCID <span class="orcid-id"></span></span><button class="unlink glyco" style="font-size:0.85em">Unlink</button></template>
 
@@ -341,7 +388,17 @@ class CCGUserStatus extends HTMLElement {
             return;
         }
         const frag = this._tmpl('hero-loggedin');
-        frag.querySelector('.greeting').textContent = `Hi ${_displayName()}`;
+        const name = _displayName();
+        const greeting = frag.querySelector('.greeting');
+        greeting.querySelector('.greeting-name').textContent = name;
+        // Badge only when there's a name to put it next to: without one,
+        // _displayName() already falls back to the iD itself.
+        const orcidId = getOrcidId();
+        if (orcidId && name !== orcidId) {
+            const badge = this._tmpl('orcid-badge').firstElementChild;
+            badge.querySelector('.orcid-badge-id').textContent = orcidId;
+            greeting.querySelector('.greeting-who').appendChild(badge);
+        }
         frag.querySelector('.logout').addEventListener('click', () => this._logout());
         this._root.appendChild(frag);
         this._root.appendChild(this._renderLinkedAccounts());
