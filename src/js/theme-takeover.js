@@ -18,9 +18,14 @@
 // class from the registry instead of importing it. Every sviewer-family tag (ccg-sviewer,
 // ccg-sugarbuilder, ccg-sviewer-cache) shares that one base class and calls super() properly, so
 // patching it once covers all of them - including any other site's pages, with zero changes there
-// either, the moment they load a current sviewer build and this same script.
+// either, the moment they load a current sviewer build and this same script. ccg-glycoviewer
+// (sviewer's composite viewer) is its own class with the same `renderer` attribute, and reads the
+// same renderer registry, so it is patched alongside.
 
-const TAGS = ['ccg-sviewer', 'ccg-sviewer-lite', 'ccg-sugarbuilder', 'ccg-sviewer-cache'];
+const TAGS = ['ccg-sviewer', 'ccg-sviewer-lite', 'ccg-sugarbuilder', 'ccg-sviewer-cache', 'ccg-glycoviewer'];
+// The classes to patch and to reach sviewer's renderer registry through: every tag in TAGS is one
+// of these or a subclass of ccg-sviewer-lite.
+const BASE_TAGS = ['ccg-sviewer-lite', 'ccg-glycoviewer'];
 const ACTIVE = Symbol('themeTakeoverActive');
 const RESTORE = Symbol('themeTakeoverRestoreRenderer');
 
@@ -80,9 +85,11 @@ export function registerTheme(name, descriptor) {
 
 // Adds a theme's renderer to sviewer's registry WITHOUT importing sviewer: this module is bundled
 // into every page, so a static `import { registerRenderer } from 'sviewer/lite'` would pull sviewer
-// and glycan.js core onto pages that draw no glycans. Instead, wait for the widget base class to be
-// defined (a page with no glycan widgets never defines it, so this never fires there - zero cost)
+// and glycan.js core onto pages that draw no glycans. Instead, wait for a widget base class to be
+// defined (a page with no glycan widgets never defines one, so this never fires there - zero cost)
 // and write to the same Map registerRenderer() does, via the class's RegisteredRenderers getter.
+// Both base classes return sviewer's one shared Map, so whichever is defined first registers the
+// renderer and the other finds it already there.
 // The registry accepts a thunk returning a promise for the class, so the renderer package itself is
 // still only fetched the first time a widget actually switches to it.
 //
@@ -97,12 +104,14 @@ export function registerTheme(name, descriptor) {
 // each widget's lookup doesn't end in an uncaught rejection. That SVGRenderer comes from
 // theme-shared.js (imported by secret-mode.js before this module runs): the site's own copy.
 function registerRendererLazily(rendererName, loadRenderer) {
-    customElements.whenDefined('ccg-sviewer-lite').then(() => {
-        const renderers = customElements.get('ccg-sviewer-lite').RegisteredRenderers;
-        if (renderers && !renderers.has(rendererName)) {
-            renderers.set(rendererName, () => loadRenderer().catch(() => globalThis.__glycoShared.load('glycan.js').then((m) => m.SVGRenderer)));
-        }
-    });
+    for (const tag of BASE_TAGS) {
+        customElements.whenDefined(tag).then(() => {
+            const renderers = customElements.get(tag).RegisteredRenderers;
+            if (renderers && !renderers.has(rendererName)) {
+                renderers.set(rendererName, () => loadRenderer().catch(() => globalThis.__glycoShared.load('glycan.js').then((m) => m.SVGRenderer)));
+            }
+        });
+    }
 }
 
 // Returns the load's promise the first time (so applyTheme() can revert if it fails), null when
@@ -187,8 +196,8 @@ function exit(el) {
     }
 }
 
-// Patches the one shared sviewer base class once it's registered on the page (a page with no
-// glycan widgets never defines it, so this promise just never resolves - harmless).
+// Patches each base class in BASE_TAGS once it's registered on the page (a page without one never
+// defines it, so that promise just never resolves - harmless).
 // ccg-sviewer/ccg-sugarbuilder/ccg-sviewer-cache all override connectedCallback/
 // attributeChangedCallback but always call super.xxx() - a super call resolves against the
 // prototype at call time, dynamically, so patching the one base here covers every subclass
@@ -199,34 +208,45 @@ let patched = false;
 function ensurePatched() {
     if (patched) return;
     patched = true;
-    customElements.whenDefined('ccg-sviewer-lite').then(() => {
-        const Cls = customElements.get('ccg-sviewer-lite');
-        const origConnected = Cls.prototype.connectedCallback;
-        const origAttrChanged = Cls.prototype.attributeChangedCallback;
+    for (const tag of BASE_TAGS) {
+        customElements.whenDefined(tag).then(() => {
+            // A registered class's own lifecycle callbacks are captured by customElements.define(),
+            // so patching its prototype afterwards only reaches code that calls them via super.
+            // ccg-glycoviewer is registered as a thin subclass that does exactly that and names the
+            // class to patch as LifecycleBase. ccg-sviewer-lite has no LifecycleBase: its patch
+            // reaches ccg-sviewer, ccg-sugarbuilder and ccg-sviewer-cache, which call super.
+            const Cls = customElements.get(tag);
+            patchClass(Cls.LifecycleBase || Cls);
+        });
+    }
+}
 
-        Cls.prototype.connectedCallback = function (...args) {
-            const result = origConnected?.apply(this, args);
-            const descriptor = activeDescriptorFor(this);
-            if (descriptor && this.getAttribute('renderer') !== descriptor.renderer) enter(this, descriptor.renderer);
-            return result;
-        };
-        Cls.prototype.attributeChangedCallback = function (name, ...rest) {
-            if (name === 'renderer' && this[ACTIVE] && this.getAttribute('renderer') !== this[ACTIVE]) {
-                // Something (a Lit host re-rendering from an unrelated property change, devtools,
-                // etc.) changed renderer away from the active takeover's target while active for
-                // this element. Remember it as the restore target and force it straight back -
-                // this synchronously re-enters this same method with the attribute already set to
-                // the target, which falls through to the original implementation exactly once and
-                // does the real renderer switch. Not infinite recursion: that nested call's guard
-                // condition is false (attribute already matches [ACTIVE]), so it falls through
-                // instead of setting the attribute again.
-                this[RESTORE] = this.getAttribute('renderer');
-                this.setAttribute('renderer', this[ACTIVE]);
-                return;
-            }
-            return origAttrChanged?.call(this, name, ...rest);
-        };
-    });
+function patchClass(Cls) {
+    const origConnected = Cls.prototype.connectedCallback;
+    const origAttrChanged = Cls.prototype.attributeChangedCallback;
+
+    Cls.prototype.connectedCallback = function (...args) {
+        const result = origConnected?.apply(this, args);
+        const descriptor = activeDescriptorFor(this);
+        if (descriptor && this.getAttribute('renderer') !== descriptor.renderer) enter(this, descriptor.renderer);
+        return result;
+    };
+    Cls.prototype.attributeChangedCallback = function (name, ...rest) {
+        if (name === 'renderer' && this[ACTIVE] && this.getAttribute('renderer') !== this[ACTIVE]) {
+            // Something (a Lit host re-rendering from an unrelated property change, devtools,
+            // etc.) changed renderer away from the active takeover's target while active for
+            // this element. Remember it as the restore target and force it straight back -
+            // this synchronously re-enters this same method with the attribute already set to
+            // the target, which falls through to the original implementation exactly once and
+            // does the real renderer switch. Not infinite recursion: that nested call's guard
+            // condition is false (attribute already matches [ACTIVE]), so it falls through
+            // instead of setting the attribute again.
+            this[RESTORE] = this.getAttribute('renderer');
+            this.setAttribute('renderer', this[ACTIVE]);
+            return;
+        }
+        return origAttrChanged?.call(this, name, ...rest);
+    };
 }
 
 // Applies `name`'s theme at `scope` (default: the whole page, via <html>). Sets scope's
