@@ -212,9 +212,11 @@ function ensurePatched() {
         customElements.whenDefined(tag).then(() => {
             // A registered class's own lifecycle callbacks are captured by customElements.define(),
             // so patching its prototype afterwards only reaches code that calls them via super.
-            // ccg-glycoviewer is registered as a thin subclass that does exactly that and names the
-            // class to patch as LifecycleBase. ccg-sviewer-lite has no LifecycleBase: its patch
-            // reaches ccg-sviewer, ccg-sugarbuilder and ccg-sviewer-cache, which call super.
+            // ccg-glycoviewer and ccg-sviewer-lite are registered as thin subclasses that do exactly
+            // that and name the class to patch as LifecycleBase; ccg-sviewer, ccg-sugarbuilder and
+            // ccg-sviewer-cache extend that base and call super, so the one patch reaches them too.
+            // (Before ccg-sviewer-lite had one, a bare <ccg-sviewer-lite> connecting during a
+            // takeover, e.g. a thumbnail scrolled into view, kept its own renderer.)
             const Cls = customElements.get(tag);
             patchClass(Cls.LifecycleBase || Cls);
         });
