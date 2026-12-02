@@ -284,6 +284,30 @@ button.glyco:hover, button.glyco:hover:before, button.glyco:hover:after, a.glyco
   cursor: pointer;
 }
 
+/* .glyco.light: a quieter chip for a name or label rather than an action -
+   a light tint of the main colour with dark text. It is the same shape,
+   border and shadow as any glyco chip, so it still joins a pill. A light
+   label stays light on hover; a light button or link darkens a little. */
+:is(button, a, label, div).glyco.light,
+:is(button, a, label, div).glyco.light:before,
+:is(button, a, label, div).glyco.light:after {
+  background: color-mix(in oklch, var(--main-color) 18%, white);
+  color: #222;
+}
+:is(button, a).glyco.light:hover,
+:is(button, a).glyco.light:hover:before,
+:is(button, a).glyco.light:hover:after {
+  background: color-mix(in oklch, var(--main-color) 32%, white);
+  color: #222;
+}
+label.glyco.light:hover,
+label.glyco.light:hover:before,
+label.glyco.light:hover:after {
+  background: color-mix(in oklch, var(--main-color) 18%, white);
+  color: #222;
+  cursor: default;
+}
+
 div.glyco.spacer {
   margin-right:  0.5em;
   width:  0px;
