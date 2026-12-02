@@ -1,0 +1,88 @@
+{{- /*
+ * pwa_menu.html — the menu as an installed PWA shows it (only a site's
+ * "pwa" menu) versus in a browser tab (everything but the "pwa" menu).
+ *
+ * render_menu.html tags each item with its menu's class: nav-main (the
+ * full site nav), nav-apps (the cross-site entrypoints: GLYCO.ME,
+ * Glycopacity, ...) and nav-pwa (the compact app nav). A "pwa" item with
+ * params.parentId is grafted into that main item's own dropdown.
+ *
+ * Only for sites with a "pwa" menu: in an installed app without one, the
+ * rules below would hide every item and leave the menu empty.
+ *
+ * Inline rather than a stylesheet in static/css: no extra request, and
+ * nothing a PWA's service worker could serve stale.
+ */ -}}
+{{- if site.Menus.pwa }}
+<style>
+/* Browser tab: hide the top-level PWA-only items.
+ * Must match menubar.css's `section.menu ul > li` specificity (0,1,3). */
+section.menu ul > li.nav-pwa {
+  display: none;
+}
+
+/* nav-pwa items grafted into a nav-main dropdown are visible. */
+section.menu ul > li.nav-main ul > li.nav-pwa {
+  display: block;
+}
+
+/* A flag-gated nav-pwa child (params.flag, see menubar_common.css) needs
+ * its own override: the rule above (0,3,5) otherwise beats [hidden]'s
+ * own override at (0,2,3). */
+section.menu ul > li.nav-main ul > li.nav-pwa[hidden] {
+  display: none;
+}
+
+/* Installed PWA: only the nav-pwa items. The script below moves them to
+ * the top-level <ul>, so they take the menu's own top-level styling (skew,
+ * borders, bullets, mobile hamburger) with nothing re-derived here. The
+ * nav-apps links, always shown in a browser tab, don't belong in an
+ * installed app either. */
+.is-pwa section.menu ul > li.nav-main,
+.is-pwa section.menu ul > li.nav-apps {
+  display: none;
+}
+
+.is-pwa section.menu ul > li.nav-pwa {
+  display: block;
+}
+
+/* The same [hidden] override, against the (0,3,3) rule above. */
+.is-pwa section.menu ul > li.nav-pwa[hidden] {
+  display: none;
+}
+</style>
+<script>
+  /* Detect an installed PWA (display-mode: standalone) before first paint,
+   * so the menu never shows the wrong items first. */
+  (function () {
+    if (window.matchMedia('(display-mode: standalone)').matches) {
+      document.documentElement.classList.add('is-pwa');
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+      var isPwa = document.documentElement.classList.contains('is-pwa');
+
+      /* Hiding a nav-main <li> would take the nav-pwa items grafted into
+       * its dropdown with it, so move them to the top-level <ul> instead,
+       * in reverse: the menu lays top-level items out row-reverse, so the
+       * last child shows leftmost. */
+      if (isPwa) {
+        document.querySelectorAll('section.menu').forEach(function (menu) {
+          var ul = menu.querySelector(':scope > ul');
+          var pwaItems = ul && Array.from(ul.querySelectorAll('li.nav-pwa'));
+          if (!pwaItems || !pwaItems.length) return;
+          pwaItems.reverse().forEach(function (li) { ul.appendChild(li); });
+        });
+      }
+
+      document.querySelectorAll('.nav-main, .nav-apps').forEach(function (el) {
+        el.setAttribute('aria-hidden', isPwa ? 'true' : 'false');
+      });
+      document.querySelectorAll('.nav-pwa').forEach(function (el) {
+        el.setAttribute('aria-hidden', isPwa ? 'false' : 'true');
+      });
+    });
+  })();
+</script>
+{{- end }}
