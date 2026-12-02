@@ -1,0 +1,126 @@
+{{- /*
+ * check_app_menu.html — build-time warning when a site's own menu has
+ * drifted from its entry in apps.json (glycome-app-config, copied to
+ * data/apps.json by each site's sync-app-config).
+ *
+ * An app's menu is written twice on purpose: in apps.json, for the other
+ * sites' "apps" menu (render_menu.html), and in the app's own menu.json,
+ * for itself. This compares the two for the site's own app (the apps.json
+ * entry whose id is Site.Params.app_id):
+ *
+ *   apps.json                    this site's menu
+ *   entry {name, flag, parent}   the `main` item whose identifier is app_id
+ *                                  (top-level, or a child of another item),
+ *                                  {name, params.flag, parent}
+ *   entry.children[]             that item's own children (`parent`), plus
+ *     {name, path, flag}           items grafted into it from other menus
+ *                                  (`params.parentId`, e.g. the pwa menu),
+ *                                  {name, url, params.flag}
+ *
+ * Children are matched by name, with each menu url resolved to an absolute
+ * path the way render_menu.html resolves it (against the site's base path).
+ * Missing items, and differing names, parents, paths or flags, are reported
+ * with warnf: the build still succeeds (hugo --panicOnWarning makes them
+ * fail it, e.g. in CI). Site-relative urls ("/atlas/") are only compared
+ * when the build has the deployed base path (BASE_URL), since a local build
+ * runs at "/". A site with no main item for its app (e.g. glycome's own
+ * "/") is only reported when apps.json gives the app children.
+ *
+ * Run once per build: include with partialCached and a fixed key.
+ */ -}}
+{{- $appId := site.Params.app_id | default "" -}}
+{{- $app := dict -}}
+{{- range site.Data.apps -}}
+  {{- if eq .id $appId -}}{{- $app = . -}}{{- end -}}
+{{- end -}}
+{{- if and $appId $app.id -}}
+  {{- $where := printf "[menu sync] %s: data/apps.json (glycome-app-config) vs this site's menu config:" $appId -}}
+  {{- $base := (urls.Parse site.BaseURL).Path | default "/" -}}
+
+  {{- /* The site's own item for the app: top-level, or one level down. */ -}}
+  {{- $top := "" -}}
+  {{- range site.Menus.main -}}
+    {{- if eq .Identifier $appId -}}{{- $top = . -}}{{- end -}}
+    {{- range .Children -}}
+      {{- if eq .Identifier $appId -}}{{- $top = . -}}{{- end -}}
+    {{- end -}}
+  {{- end -}}
+
+  {{- /* Its items, name -> {path, flag}. */ -}}
+  {{- $items := slice -}}
+  {{- with $top -}}
+    {{- range .Children -}}{{- $items = $items | append . -}}{{- end -}}
+  {{- end -}}
+  {{- range $menuName, $menu := site.Menus -}}
+    {{- if ne $menuName "main" -}}
+      {{- range $menu -}}
+        {{- if eq (index .Params "parentId" | default "") $appId -}}{{- $items = $items | append . -}}{{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+
+  {{- if not $top -}}
+    {{- if $app.children -}}
+      {{- warnf "%s apps.json gives %q children, but the main menu has no item with identifier %q." $where $appId $appId -}}
+    {{- end -}}
+  {{- else -}}
+    {{- if ne $top.Name $app.name -}}
+      {{- warnf "%s the app is named %q in apps.json but %q in the menu." $where $app.name $top.Name -}}
+    {{- end -}}
+    {{- $appFlag := $app.flag | default "" -}}
+    {{- $topFlag := index $top.Params "flag" | default "" -}}
+    {{- if ne $appFlag $topFlag -}}
+      {{- warnf "%s %q has flag %q in apps.json but %q in the menu." $where $app.name ($appFlag | default "(none)") ($topFlag | default "(none)") -}}
+    {{- end -}}
+    {{- $appParent := $app.parent | default "" -}}
+    {{- if ne $appParent $top.Parent -}}
+      {{- warnf "%s %q sits under %q in apps.json but %q in the menu." $where $app.name ($appParent | default "(top level)") ($top.Parent | default "(top level)") -}}
+    {{- end -}}
+  {{- end -}}
+
+  {{- $site := dict -}}
+  {{- range $items -}}
+    {{- $url := .URL -}}
+    {{- $p := $url -}}
+    {{- if hasPrefix $url "http" -}}
+      {{- $p = (urls.Parse $url).Path -}}
+    {{- else if hasPrefix $url ".." -}}
+      {{- $p = path.Join $base $url -}}
+    {{- else if eq $base "/" -}}
+      {{- /* A site-relative url, in a build without the deployed base
+             path (local builds and `just dev` run at "/"; CI and deploys
+             pass BASE_URL): where it ends up isn't known, so it isn't
+             compared. */ -}}
+      {{- $p = "" -}}
+    {{- else if hasPrefix $url $base -}}
+      {{- $p = $url -}}
+    {{- else -}}
+      {{- $p = path.Join $base $url -}}
+    {{- end -}}
+    {{- if $p -}}{{- $p = strings.TrimSuffix "/" $p | default "/" -}}{{- end -}}
+    {{- $site = merge $site (dict .Name (dict "path" $p "flag" (index .Params "flag" | default ""))) -}}
+  {{- end -}}
+
+  {{- $listed := dict -}}
+  {{- range $app.children -}}
+    {{- $name := .name -}}
+    {{- $listed = merge $listed (dict $name true) -}}
+    {{- $p := strings.TrimSuffix "/" .path | default "/" -}}
+    {{- $flag := .flag | default "" -}}
+    {{- with index $site .name -}}
+      {{- if and .path (ne .path $p) -}}
+        {{- warnf "%s %q links to %s in apps.json but %s in the menu." $where $name $p .path -}}
+      {{- end -}}
+      {{- if ne .flag $flag -}}
+        {{- warnf "%s %q has flag %q in apps.json but %q in the menu." $where $name ($flag | default "(none)") (.flag | default "(none)") -}}
+      {{- end -}}
+    {{- else -}}
+      {{- warnf "%s %q (%s) is in apps.json but not in the menu." $where .name $p -}}
+    {{- end -}}
+  {{- end -}}
+  {{- range $name, $v := $site -}}
+    {{- if not (index $listed $name) -}}
+      {{- warnf "%s %q (%s) is in the menu but not in apps.json." $where $name ($v.path | default "a site-relative link") -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}

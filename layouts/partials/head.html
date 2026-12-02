@@ -57,6 +57,7 @@
 		{{ partial "authentication_header.html" . }}
 	{{ end }}
 	{{ partial "pwa_menu.html" . }}
+	{{ partialCached "check_app_menu.html" . "check_app_menu" }}
 	{{ partial "user_head_elements.html" . }}
 
 	<link href="{{ "./css" | relURL }}" rel="css_base_url">
