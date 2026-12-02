@@ -175,7 +175,9 @@ REGEXES.set(UNIPROT_NAME_ID,/^(\w{1,5})_(\w{1,5})$/);
 const PROTEIN_LOOKUP_CACHE = new Map();
 
 const lookup_protein = async (identifier) => {
-  let gene_val = r => r.genes[0]?.geneName?.value || r.genes[0]?.orfNames[0]?.value;
+  // An entry may have no genes, or a gene with neither name nor ORF name
+  // (genes: [{}] is common in unreviewed entries)
+  let gene_val = r => r.genes?.[0]?.geneName?.value || r.genes?.[0]?.orfNames?.[0]?.value || null;
   let entrez_val = r => +r.uniprotKBCrossReferences?.filter( entry => entry.database == "GeneID" )[0]?.id;
 
   let matched_ids = [];
@@ -238,20 +240,26 @@ const lookup_protein = async (identifier) => {
     return PROTEIN_LOOKUP_CACHE.get(identifier); 
   }
 
-  let protein_info = 
-    { 
+  // UniProt's JSON: a reviewed entry names the protein in
+  // proteinDescription.recommendedName; one only named by its submitter, in
+  // proteinDescription.submissionNames (an array). organism.lineage is a list
+  // of names (strings) from this endpoint; objects are accepted too.
+  const description = proteins_api_result.proteinDescription || {};
+  const organism = proteins_api_result.organism || {};
+  let protein_info =
+    {
       identifier: identifier,
       uniprotkb: proteins_api_result.primaryAccession,
-      desc: proteins_api_result.genes[0]?.geneName.value,
-      protein: proteins_api_result.proteinDescription.recommendedName?.fullName.value || proteins_api_result.proteinDescription.submittedName[0]?.fullName.value,
-      symbol: proteins_api_result.genes ? gene_val(proteins_api_result) : null,
-      species: [ proteins_api_result.organism.commonName,
-                 proteins_api_result.organism.scientificName
+      desc: proteins_api_result.genes?.[0]?.geneName?.value,
+      protein: description.recommendedName?.fullName?.value || description.submissionNames?.[0]?.fullName?.value || null,
+      symbol: gene_val(proteins_api_result),
+      species: [ organism.commonName,
+                 organism.scientificName
                ],
-      taxonomy: proteins_api_result.organism.taxonId,
-      lineage: proteins_api_result.organism.lineage.map( l => l.scientificName) ,
+      taxonomy: organism.taxonId,
+      lineage: (organism.lineage || []).map( l => typeof l === 'string' ? l : l?.scientificName ).filter(Boolean),
       entrez: entrez_val(proteins_api_result)
-    } 
+    }
 
   return protein_info;
 };
