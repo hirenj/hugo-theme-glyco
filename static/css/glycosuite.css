@@ -285,26 +285,37 @@ button.glyco:hover, button.glyco:hover:before, button.glyco:hover:after, a.glyco
 }
 
 /* .glyco.light: a quieter chip for a name or label rather than an action -
-   a light tint of the main colour with dark text. It is the same shape,
-   border and shadow as any glyco chip, so it still joins a pill. A light
-   label stays light on hover; a light button or link darkens a little. */
+   a light tint of the main colour with dark text (in a dark scheme, the
+   main colour tinting the dark surface, with the theme's light text). It is
+   the same shape, border and shadow as any glyco chip, so it still joins a
+   pill. A light label keeps its colour on hover; a light button or link
+   deepens its tint a little. */
+:is(button, a, label, div).glyco.light {
+  --light-chip-color: light-dark(
+    color-mix(in oklch, var(--main-color) 18%, white),
+    color-mix(in oklch, var(--main-color) 28%, var(--surface-color, #211e2a)));
+  --light-chip-hover-color: light-dark(
+    color-mix(in oklch, var(--main-color) 32%, white),
+    color-mix(in oklch, var(--main-color) 42%, var(--surface-color, #211e2a)));
+  --light-chip-text-color: light-dark(#222, var(--text-color, #e6e3ec));
+}
 :is(button, a, label, div).glyco.light,
 :is(button, a, label, div).glyco.light:before,
 :is(button, a, label, div).glyco.light:after {
-  background: color-mix(in oklch, var(--main-color) 18%, white);
-  color: #222;
+  background: var(--light-chip-color);
+  color: var(--light-chip-text-color);
 }
 :is(button, a).glyco.light:hover,
 :is(button, a).glyco.light:hover:before,
 :is(button, a).glyco.light:hover:after {
-  background: color-mix(in oklch, var(--main-color) 32%, white);
-  color: #222;
+  background: var(--light-chip-hover-color);
+  color: var(--light-chip-text-color);
 }
 label.glyco.light:hover,
 label.glyco.light:hover:before,
 label.glyco.light:hover:after {
-  background: color-mix(in oklch, var(--main-color) 18%, white);
-  color: #222;
+  background: var(--light-chip-color);
+  color: var(--light-chip-text-color);
   cursor: default;
 }
 
