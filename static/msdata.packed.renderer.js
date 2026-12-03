@@ -1,3 +1,41 @@
+// Every glycan structure this renderer can draw. Marker content is
+// '#sugarrendered_' + one of these, exactly as written here, so keep them in
+// glycan.js's capitalisation: it parses "glcnac" as an unknown residue, not
+// GlcNAc. GLYCANS is read from outside this script: TrackRendererComponent
+// (mascp-jstools) draws an icon for each one before the first render, and
+// ccg-summary-protviewer uses it as its list of structures to summarise.
+// A structure missing from here shows as the "?" placeholder.
+var STRUCTURES = {
+	GalNAc: 'GalNAc',
+	GlcNAc: 'GlcNAc',
+	Man: 'Man',
+	HexHex: 'Man(a1-2)Man',
+	core1: 'Gal(b1-3)GalNAc',
+	core2: 'Gal(b1-3)[GlcNAc(b1-6)]GalNAc',
+	core4: 'GlcNAc(b1-3)[GlcNAc(b1-6)]GalNAc',
+	core2_extended: 'Gal(b1-3)[{Gal(b1-4)GlcNAc(b1-3)}nGal(b1-4)GlcNAc(b1-6)]GalNAc',
+	core2_extended_neuac: 'NeuAc(a2-3)Gal(b1-3)[NeuAc(a2-3){Gal(b1-4)GlcNAc(b1-3)}nGal(b1-4)GlcNAc(b1-6)]GalNAc',
+	core2_extended_neugc: 'NeuGc(a2-3)Gal(b1-3)[NeuGc(a2-3){Gal(b1-4)GlcNAc(b1-3)}nGal(b1-4)GlcNAc(b1-6)]GalNAc',
+	n_core: 'Man(a1-3)[Man(a1-6)]Man(b1-4)GlcNAc(b1-4)GlcNAc',
+	n_complex: 'GlcNAc(b1-2)Man(a1-3)[Man(a1-6)]Man(b1-4)GlcNAc(b1-4)GlcNAc',
+	n_high_mannose: 'Man(a1-2)Man(a1-3)[Man(a1-3)[Man(a1-6)]Man(a1-6)]Man(b1-4)GlcNAc(b1-4)GlcNAc',
+	// GAG-linker classes (see ccg-data-schemas/glycan-classes.json GAG/CS/HS):
+	// a glycosaminoglycan attached via the Xyl-Gal-Gal-GlcA linker
+	// tetrasaccharide, differing only in their cap residue (GalNAc for CS,
+	// GlcNAc for HS, left generic for a bare/unclassified GAG linker).
+	CS: 'GalNAc(b1-4)GlcA(b1-3)Gal(b1-3)Gal(b1-4)Xyl',
+	HS: 'GlcNAc(b1-4)GlcA(b1-3)Gal(b1-3)Gal(b1-4)Xyl',
+	GAG: 'HexNAc(b1-4)GlcA(b1-3)Gal(b1-3)Gal(b1-4)Xyl',
+	// KS is unrelated to the GAG linker above: a sulfated Gal/GlcNAc repeat
+	// that can decorate many different backbones (N-glycans, O-mannose, ...).
+	// glycan.js's repeat-block grammar (CondensedIupac.js parse_sequence) only
+	// accepts a single lowercase letter or a bare integer as the trailing
+	// repeat count - "n", not the "n*" in glycan-classes.json's KS entry.
+	KS: '{HSO3(u1-6)GlcNAc(b1-3)[HSO3(u1-6)]Gal(b1-4)@y3a}n'
+};
+
+var GLYCANS = Object.keys(STRUCTURES).map(function(key) { return STRUCTURES[key]; });
+
 function renderData(seq,peptides) {
 peptides = peptides['application/json+msdata'] || [];
 
@@ -71,40 +109,22 @@ intervals.sort(function(a,b) {
 	}
 });
 
-// GAG-linker classes (see ccg-data-schemas/glycan-classes.json GAG/CS/HS):
-// a glycosaminoglycan attached via the Xyl-Gal-Gal-GlcA linker tetrasaccharide,
-// differing only in their cap residue (GalNAc for CS, GlcNAc for HS, left
-// generic for a bare/unclassified GAG linker) — composition shorthand alone
-// can't tell those caps apart (all collapse to the same HexNAc count), so
-// pick the structure from the glycan class id in `inferred` when we have one.
-var GAG_LINKER_STRUCTURES = {
-	CS: 'galnac(b1-4)glca(b1-3)gal(b1-3)gal(b1-4)xyl',
-	HS: 'glcnac(b1-4)glca(b1-3)gal(b1-3)gal(b1-4)xyl',
-	GAG: 'hexnac(b1-4)glca(b1-3)gal(b1-3)gal(b1-4)xyl'
-};
-
-// KS is unrelated to the GAG linker above: a sulfated Gal/GlcNAc repeat that
-// can decorate many different backbones (N-glycans, O-mannose, ...), not a
-// cap variant of one specific linker. No shared composition signature either
-// — it's only ever identifiable via the site's `inferred` glycan class id.
-// glycan.js's repeat-block grammar (CondensedIupac.js parse_sequence) only
-// accepts a single lowercase letter or a bare integer as the trailing repeat
-// count — "n" (unspecified count), not "nAny"/"n*" — so the IUPAC-adjacent
-// "n*" shorthand in glycan-classes.json's own KS entry won't parse as-is.
-var KS_STRUCTURE = '{hso3(u1-6)glcnac(b1-3)[hso3(u1-6)]gal(b1-4)@y3a}n';
-
+// Composition shorthand alone can't tell the GAG-linker caps apart (they all
+// collapse to the same HexNAc count), and KS has no composition signature at
+// all, so these are picked from the glycan class id in `inferred` when we
+// have one (see STRUCTURES above).
 var is_gag_linker = function(lookup) {
 	return (lookup['HexA'] || 0) >= 1 && (lookup['Pent'] || 0) >= 1;
 };
 
 // Checked in a fixed order so a site classed into more than one of these
 // (shouldn't normally happen) still picks one structure deterministically.
+var CLASS_ORDER = ['KS','CS','HS','GAG'];
+
 var glycan_class_structure = function(inferred) {
 	inferred = inferred || [];
-	if (inferred.indexOf('KS') >= 0) return KS_STRUCTURE;
-	for (var i = 0; i < ['CS','HS','GAG'].length; i++) {
-		var id = ['CS','HS','GAG'][i];
-		if (inferred.indexOf(id) >= 0) return GAG_LINKER_STRUCTURES[id];
+	for (var i = 0; i < CLASS_ORDER.length; i++) {
+		if (inferred.indexOf(CLASS_ORDER[i]) >= 0) return STRUCTURES[CLASS_ORDER[i]];
 	}
 	return null;
 };
@@ -119,7 +139,7 @@ var guess_composition = function(composition,inferred) {
 	if (class_structure) {
 		sugar = '#sugarrendered_' + class_structure;
 	} else if (is_gag_linker(composition_to_lookup(composition))) {
-		sugar = '#sugarrendered_' + GAG_LINKER_STRUCTURES.GAG;
+		sugar = '#sugarrendered_' + STRUCTURES.GAG;
 	}
 	if (comp_string == 'hexhexnac') {
 		// comp_string has already had its counts stripped, so a small
@@ -132,11 +152,11 @@ var guess_composition = function(composition,inferred) {
 		let hex = lookup['Hex'] || 0;
 		let hexnac = lookup['HexNAc'] || 0;
 		if (hex <= 1 && hexnac <= 1) {
-			sugar = '#sugarrendered_gal(b1-3)galnac';
+			sugar = '#sugarrendered_' + STRUCTURES.core1;
 		} else if (hexnac >= 2 && hex > hexnac) {
-			sugar = '#sugarrendered_man(a1-2)man(a1-3)[man(a1-3)[man(a1-6)]man(a1-6)]man(b1-4)glcnac(b1-4)glcnac';
+			sugar = '#sugarrendered_' + STRUCTURES.n_high_mannose;
 		} else {
-			sugar = '#sugarrendered_glcnac(b1-2)man(a1-3)[man(a1-6)]man(b1-4)glcnac(b1-4)glcnac';
+			sugar = '#sugarrendered_' + STRUCTURES.n_complex;
 		}
 	}
 	if (comp_string == 'hexnac') {
@@ -292,29 +312,29 @@ var render_peptide = function(peptide) {
 		composition = fields.observed.replace(/1x/g,'');
 
 		if (composition === "HexNAc") {
-			composition = 'galnac';
+			composition = STRUCTURES.GalNAc;
 			identified = true;
 		}
 
 		if (composition === "GalNAc") {
-			composition = 'galnac';
+			composition = STRUCTURES.GalNAc;
 			identified = true;
 		}
 
 		if (composition == 'GlcNAc') {
-			composition = 'glcnac';
+			composition = STRUCTURES.GlcNAc;
 			identified = true;
 		}
 		if (composition === "HexHexNAc") {
-			composition = 'gal(b1-3)galnac';
+			composition = STRUCTURES.core1;
 			identified = true;
 		}
 		if (composition == 'HexHex') {
-			composition = 'man(a1-2)man';
+			composition = STRUCTURES.HexHex;
 			identified = true;
 		}
 		if (composition === 'Hex') {
-			composition = 'man';
+			composition = STRUCTURES.Man;
 			identified = true;
 		}
 
@@ -325,7 +345,7 @@ var render_peptide = function(peptide) {
 		}
 
 		if (composition.toLowerCase() == 'glcnac(b1-4)glcnac') {
-			composition = 'man(a1-3)[man(a1-6)]man(b1-4)glcnac(b1-4)glcnac';
+			composition = STRUCTURES.n_core;
 			identified = true;
 		}
 
@@ -334,7 +354,7 @@ var render_peptide = function(peptide) {
 				composition = class_structure;
 				identified = true;
 			} else if (is_gag_linker(composition_to_lookup(fields.observed))) {
-				composition = GAG_LINKER_STRUCTURES.GAG;
+				composition = STRUCTURES.GAG;
 				identified = true;
 			}
 		}
@@ -343,24 +363,40 @@ var render_peptide = function(peptide) {
 			let lookup = composition_to_lookup(fields.observed);
 			if (seq.charAt(site - 1) == 'N') {
 				if (((lookup['Hex'] - lookup['HexNAc']) > 1) && lookup['HexNAc'] >= 2) {
-					composition = 'man(a1-2)man(a1-3)[man(a1-3)[man(a1-6)]man(a1-6)]man(b1-4)glcnac(b1-4)glcnac'
+					composition = STRUCTURES.n_high_mannose;
 					identified = true;
 				}
-				if (((lookup['HexNAc'] >= lookup['Hex']) || (lookup['NeuAc'] + lookup['NeuGc']) > 0) && lookup['HexNAc'] >= 2) {
-					composition = 'glcnac(b1-2)man(a1-3)[man(a1-6)]man(b1-4)glcnac(b1-4)glcnac';
+				// Missing keys are undefined, and undefined + undefined is
+				// NaN (never > 0) - hence the || 0s.
+				if (((lookup['HexNAc'] >= lookup['Hex']) || ((lookup['NeuAc'] || 0) + (lookup['NeuGc'] || 0)) > 0) && lookup['HexNAc'] >= 2) {
+					composition = STRUCTURES.n_complex;
 					identified = true;
 				}
 			} else if (['S','T','Y'].indexOf(seq.charAt(site - 1)) >= 0) {
-				if (lookup['HexNAc'] >= 3) {
-					composition = 'glcnac(b1-3)[galnac(b1-6)]GalNAc';
+				// A composition with no Hex has no 'Hex' key at all, and
+				// `undefined < 2` is false - hence the || 0.
+				if (lookup['HexNAc'] >= 3 && (lookup['Hex'] || 0) < 2) {
+					composition = STRUCTURES.core4;
+					identified = true;
+				}
+				if (lookup['HexNAc'] >= 3 && lookup['Hex'] == lookup['HexNAc']) {
+					composition = STRUCTURES.core2_extended;
+					identified = true;
+				}
+				if (lookup['HexNAc'] >= 3 && lookup['Hex'] == lookup['HexNAc'] && lookup['NeuAc'] == 2 ) {
+					composition = STRUCTURES.core2_extended_neuac;
+					identified = true;
+				}
+				if (lookup['HexNAc'] >= 3 && lookup['Hex'] == lookup['HexNAc'] && lookup['NeuGc'] == 2 ) {
+					composition = STRUCTURES.core2_extended_neugc;
 					identified = true;
 				}
 				if (lookup['HexNAc'] == 1 && lookup['Hex'] > 0) {
-					composition = 'gal(b1-3)galnac';
+					composition = STRUCTURES.core1;
 					identified = true;
 				}
 				if (lookup['HexNAc'] == 2) {
-					composition = 'gal(b1-3)[glcnac(b1-6)]galnac';
+					composition = STRUCTURES.core2;
 					identified = true;
 				}
 			}
@@ -368,7 +404,10 @@ var render_peptide = function(peptide) {
 
 		}
 
-		composition = composition.toLowerCase();
+		// No lowercasing here any more: the content has to match a GLYCANS
+		// entry exactly, since that's the icon id TrackRendererComponent
+		// draws. An unidentified composition (e.g. '2xHex3xHexNAc') passes
+		// through as-is and shows as the "?" placeholder, as before.
 
 		if ( seen_sites[site+composition]  ) {
 			return;
